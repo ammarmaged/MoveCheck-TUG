@@ -218,3 +218,23 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Video recordings & rendering outputs (prevents 100MB+ file limit errors)
+*.mp4
+*.avi
+*.mov
+*.mkv
+data/videos/
+data/raw/
+output/
+
+# Landmark caches & large numerical matrices
+*.npy
+*.npz
+*.parquet
+results/
+logs/
+
+# IDE configurations
+.vscode/
+.idea/
