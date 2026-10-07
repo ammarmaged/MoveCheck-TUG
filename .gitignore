@@ -224,6 +224,7 @@ __marimo__/
 *.avi
 *.mov
 *.mkv
+data/
 data/videos/
 data/raw/
 output/
