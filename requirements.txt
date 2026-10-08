@@ -1,6 +1,6 @@
 # --- Computer Vision & Pose Tracking ---
 opencv-python>=4.8.0,<4.11.0
-mediapipe>=0.10.9,<0.11.0
+mediapipe>=0.10.30
 
 # --- Scientific Computing & Signal Processing ---
 numpy>=1.24.0,<2.0.0
@@ -13,7 +13,7 @@ pyyaml>=6.0,<6.1
 # --- Visualization & Reporting ---
 matplotlib>=3.7.0,<3.10.0
 
-# --- Developer & Unit Testing Utilities ---
+# --- Developer & Testing Utilities ---
 pytest>=7.4.0
 pytest-cov>=4.1.0
 tqdm>=4.66.0
