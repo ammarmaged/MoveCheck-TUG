@@ -1,0 +1,28 @@
+# =====================================================================
+# MoveCheck-TUG System Configuration
+# =====================================================================
+
+video:
+  target_fps_fallback: 30.0
+  max_buffer_frames: 1800 # 60 seconds at 30 FPS
+
+calibration:
+  resting_window_frames: 30 # State 0 seated buffer (1.0 s at 30 FPS)
+  omega_threshold: 1.0       # Perspective Ratio boundary (<1.0: Lateral, >=1.0: Corridor)
+
+filter:
+  order: 4
+  lowpass_cutoff_hz: 1.2    # Attenuates landmark flutter while preserving gait dynamics
+
+segmentation:
+  # Sit-to-Stand (Start) Detection
+  start_k_mad: 3.0          # Threshold = Median + k * MAD
+  start_debounce_frames: 6  # ~200 ms consecutive persistence required
+
+  # Stand-to-Sit (End) Detection
+  end_velocity_threshold: 0.02   # Vertical hip velocity threshold (normalized units/sec)
+  end_height_tolerance: 0.05     # +/- 5% baseline seated hip altitude
+  end_debounce_frames: 15        # ~500 ms consecutive postural stabilization
+
+metrics:
+  turning_angle_degrees: 180.0
