@@ -175,7 +175,7 @@ class CorridorSegmenter(BaseSegmenter):
             # Fallback if transitions were blurred
             sit_start_frame = turn_end + int(0.70 * (n_frames - turn_end))
 
-        sit_start_frame = max(turn_end + self.debounce_frames, sit_start_frame)
+        sit_start_frame = min(n_frames - 2, max(turn_end + 1, sit_start_frame))
 
         # -------------------------------------------------------------
         # STATE 5: Stand-to-Sit & Full Test Completion
@@ -196,7 +196,7 @@ class CorridorSegmenter(BaseSegmenter):
             else:
                 stabilized_count = 0
 
-        end_frame = max(end_frame, sit_start_frame + self.debounce_frames)
+        end_frame = min(n_frames - 1, max(end_frame, sit_start_frame + 1))
 
         # Subtask intervals
         phases: Dict[TUGPhase, PhaseInterval] = {

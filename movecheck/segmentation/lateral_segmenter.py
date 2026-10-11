@@ -145,6 +145,8 @@ class LateralSegmenter(BaseSegmenter):
         if sit_start_frame is None:
             sit_start_frame = max(turn_end + 1, n_frames - int(2.0 * self.fps))
 
+        sit_start_frame = min(n_frames - 2, max(turn_end + 1, sit_start_frame))
+
         # -------------------------------------------------------------
         # STATE 5: Stand-to-Sit Completion (15-Frame Debounce)
         # -------------------------------------------------------------
@@ -170,7 +172,7 @@ class LateralSegmenter(BaseSegmenter):
                 stabilized_count = 0
 
         # Ensure logical chronological order
-        end_frame = max(end_frame, sit_start_frame + self.debounce_frames)
+        end_frame = min(n_frames - 1, max(end_frame, sit_start_frame + 1))
 
         # Subtask intervals
         phases: Dict[TUGPhase, PhaseInterval] = {

@@ -1,0 +1,202 @@
+"""
+tests.test_metrics
+==================
+Unit tests for duration and kinematic mobility metric extraction.
+"""
+
+import numpy as np
+import pytest
+
+from movecheck.calibration.resting_buffer import CalibrationProfile
+from movecheck.calibration.viewpoint_classifier import (
+    ViewpointClassificationResult,
+    ViewpointMode,
+)
+from movecheck.metrics.duration import (
+    DurationMetrics,
+    compute_duration_metrics,
+)
+from movecheck.metrics.kinematics import (
+    KinematicMetrics,
+    KinematicsExtractor,
+    compute_kinematics,
+)
+from movecheck.pose.pose_tracker import LandmarkIndex
+from movecheck.segmentation.base_segmenter import (
+    PhaseInterval,
+    SegmentationResult,
+    TUGPhase,
+)
+
+
+@pytest.fixture
+def mock_segmentation_result():
+    phases = {
+        TUGPhase.SIT_TO_STAND: PhaseInterval(
+            phase=TUGPhase.SIT_TO_STAND,
+            start_frame=30,
+            end_frame=60,
+            start_time=1.0,
+            end_time=2.0,
+        ),
+        TUGPhase.WALK_OUT: PhaseInterval(
+            phase=TUGPhase.WALK_OUT,
+            start_frame=60,
+            end_frame=120,
+            start_time=2.0,
+            end_time=4.0,
+        ),
+        TUGPhase.MID_TURN: PhaseInterval(
+            phase=TUGPhase.MID_TURN,
+            start_frame=120,
+            end_frame=165,
+            start_time=4.0,
+            end_time=5.5,
+        ),
+        TUGPhase.WALK_BACK: PhaseInterval(
+            phase=TUGPhase.WALK_BACK,
+            start_frame=165,
+            end_frame=225,
+            start_time=5.5,
+            end_time=7.5,
+        ),
+        TUGPhase.TURN_AND_SIT: PhaseInterval(
+            phase=TUGPhase.TURN_AND_SIT,
+            start_frame=225,
+            end_frame=270,
+            start_time=7.5,
+            end_time=9.0,
+        ),
+    }
+    return SegmentationResult(
+        t_start=1.0,
+        t_end=9.0,
+        total_duration=8.0,
+        start_frame=30,
+        end_frame=270,
+        phases=phases,
+    )
+
+
+@pytest.fixture
+def mock_profile():
+    return CalibrationProfile(
+        baseline_torso_length=0.25,
+        baseline_hip_y=0.60,
+        hip_y_mad=0.01,
+        baseline_trunk_angle=5.0,
+        trunk_angle_mad=0.5,
+        hip_start_threshold=0.55,
+        trunk_start_threshold=10.0,
+        viewpoint=ViewpointClassificationResult(
+            mode=ViewpointMode.CORRIDOR,
+            omega=5.0,
+            r_shoulder=0.25,
+            r_thigh=0.05,
+        ),
+    )
+
+
+def test_duration_metrics_computation(mock_segmentation_result):
+    metrics = compute_duration_metrics(mock_segmentation_result)
+
+    assert isinstance(metrics, DurationMetrics)
+    assert metrics.total_duration_sec == pytest.approx(8.0, abs=1e-3)
+    assert metrics.t_sit_to_stand_sec == pytest.approx(1.0, abs=1e-3)
+    assert metrics.t_walk_out_sec == pytest.approx(2.0, abs=1e-3)
+    assert metrics.t_mid_turn_sec == pytest.approx(1.5, abs=1e-3)
+    assert metrics.t_walk_in_sec == pytest.approx(2.0, abs=1e-3)
+    assert metrics.t_stand_to_sit_sec == pytest.approx(1.5, abs=1e-3)
+
+    # Verify percentage breakdown sums to 100%
+    total_pct = (
+        metrics.pct_sit_to_stand
+        + metrics.pct_walk_out
+        + metrics.pct_mid_turn
+        + metrics.pct_walk_in
+        + metrics.pct_stand_to_sit
+    )
+    assert total_pct == pytest.approx(100.0, abs=0.5)
+
+    # Test dictionary export
+    metric_dict = metrics.as_dict()
+    assert "total_duration_sec" in metric_dict
+    assert "pct_walk_out" in metric_dict
+    assert len(metrics.summary()) > 20
+
+
+def test_kinematics_extraction_flow(mock_profile, mock_segmentation_result):
+    n_frames = 300
+    fps = 30.0
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+
+    # Populate baseline seated landmarks
+    landmarks[:, LandmarkIndex.LEFT_SHOULDER] = [0.40, 0.35, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_SHOULDER] = [0.60, 0.35, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HIP] = [0.45, 0.60, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HIP] = [0.55, 0.60, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HEEL] = [0.45, 0.90, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HEEL] = [0.55, 0.90, 0.0, 1.0]
+
+    # Forward trunk lean during sit-to-stand (frames 30 to 50)
+    for f in range(30, 50):
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER, 0] += 0.15
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER, 0] += 0.15
+
+    # Simulate steps during walking (heel oscillations)
+    for f in range(60, 120):
+        landmarks[f, LandmarkIndex.LEFT_HEEL, 1] += 0.05 * np.sin(f * 0.5)
+        landmarks[f, LandmarkIndex.RIGHT_HEEL, 1] += 0.05 * np.cos(f * 0.5)
+
+    kinematics = compute_kinematics(
+        landmarks_seq=landmarks,
+        timestamps=timestamps,
+        segmentation=mock_segmentation_result,
+        profile=mock_profile,
+        fps=fps,
+        standard_track_length_m=3.0,
+    )
+
+    assert isinstance(kinematics, KinematicMetrics)
+    assert kinematics.walk_out_speed_mps > 0.0
+    assert kinematics.walk_in_speed_mps > 0.0
+    assert kinematics.speed_ratio > 0.0
+    assert kinematics.turn_step_count >= 1
+    assert kinematics.cadence_steps_per_min >= 0.0
+
+    # Verify dictionary export
+    k_dict = kinematics.as_dict()
+    assert "walk_out_speed_mps" in k_dict
+    assert "turn_step_count" in k_dict
+    assert len(kinematics.summary()) > 30
+
+
+def test_kinematics_rocking_attempts_detection(mock_profile, mock_segmentation_result):
+    n_frames = 300
+    fps = 30.0
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+
+    landmarks[:, LandmarkIndex.LEFT_SHOULDER] = [0.40, 0.35, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_SHOULDER] = [0.60, 0.35, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HIP] = [0.45, 0.60, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HIP] = [0.55, 0.60, 0.0, 1.0]
+
+    # Inject a rocking oscillation before frame 30 (rises then drops back)
+    # Frame 15 to 25: hip rises (Y decreases from 0.60 to 0.52 and returns)
+    for f in range(15, 25):
+        rise_amount = 0.08 * np.sin((f - 15) / 10.0 * np.pi)
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] -= rise_amount
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] -= rise_amount
+
+    kinematics = compute_kinematics(
+        landmarks_seq=landmarks,
+        timestamps=timestamps,
+        segmentation=mock_segmentation_result,
+        profile=mock_profile,
+        fps=fps,
+    )
+
+    # Should detect at least 1 incomplete rocking attempt
+    assert kinematics.sts_rocking_attempts >= 1
