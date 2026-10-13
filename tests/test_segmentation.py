@@ -143,3 +143,72 @@ def test_no_movement_raises_runtime_error(mock_lateral_profile):
     segmenter = LateralSegmenter(mock_lateral_profile, fps=fps, debounce_frames=5)
     with pytest.raises(RuntimeError, match="Could not detect TUG start event"):
         segmenter.segment(landmarks, timestamps)
+
+
+def test_lateral_segmenter_sts_rocking_attempts_counter(mock_lateral_profile):
+    """Verify that aborted chair-rise attempts increment sts_attempts in FSM."""
+    fps = 30.0
+    n_frames = 180
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+
+    landmarks[:, LandmarkIndex.LEFT_SHOULDER] = [0.45, 0.30, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_SHOULDER] = [0.55, 0.30, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HIP] = [0.47, 0.60, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HIP] = [0.53, 0.60, 0.0, 1.0]
+
+    # Incomplete rocking attempt #1 (frames 25 to 45: slight lift, then return to seat)
+    for f in range(25, 45):
+        lift = 0.04 * np.sin((f - 25) / 20.0 * np.pi)
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.60 - lift
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.60 - lift
+
+    # True full rise starts at frame 70
+    for f in range(70, 90):
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER, 0] += 0.15
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER, 0] += 0.15
+    for f in range(90, n_frames):
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.38
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.38
+        landmarks[f, :, 0] += (f - 90) * 0.008
+
+    segmenter = LateralSegmenter(mock_lateral_profile, fps=fps, debounce_frames=5)
+    result = segmenter.segment(landmarks, timestamps)
+
+    assert result.sts_attempts >= 1, "Failed to increment sts_attempts counter in FSM"
+    assert len(result.rocking_timestamps) >= 1, "Failed to record rocking timestamps"
+    assert result.start_frame >= 65, "Start frame should be at true rise, not rocking attempt"
+
+
+def test_lateral_segmenter_safety_watchdog_freeze(mock_lateral_profile):
+    """Verify that severe freezing (>5s with zero translation) triggers ABORTED_OR_ASSISTED."""
+    fps = 30.0
+    n_frames = 300
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+
+    landmarks[:, LandmarkIndex.LEFT_SHOULDER] = [0.45, 0.30, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_SHOULDER] = [0.55, 0.30, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HIP] = [0.47, 0.60, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HIP] = [0.53, 0.60, 0.0, 1.0]
+
+    # Stand up at frame 30
+    for f in range(30, 50):
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER, 0] += 0.20
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER, 0] += 0.20
+    for f in range(50, n_frames):
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.40
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.40
+        # Subject freezes completely upright with 0 translation for the rest of 250 frames (>8s)
+
+    segmenter = LateralSegmenter(
+        mock_lateral_profile,
+        fps=fps,
+        debounce_frames=5,
+        watchdog_freeze_seconds=3.0,
+    )
+    result = segmenter.segment(landmarks, timestamps)
+
+    assert result.aborted_or_assisted is True
+    assert "Freezing of gait" in str(result.abort_reason)
+    assert TUGPhase.ABORTED_OR_ASSISTED in result.phases

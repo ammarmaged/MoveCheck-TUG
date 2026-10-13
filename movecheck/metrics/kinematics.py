@@ -182,10 +182,13 @@ class KinematicsExtractor:
         )
 
         # 5. Transfer Kinematics: Rocking Attempts & Descent Profile
-        rocking_count = self._compute_sts_rocking_attempts(
-            filt_hip_y=filt_hip_y,
-            segmentation=segmentation,
-        )
+        if segmentation.sts_attempts > 0:
+            rocking_count = segmentation.sts_attempts
+        else:
+            rocking_count = self._compute_sts_rocking_attempts(
+                filt_hip_y=filt_hip_y,
+                segmentation=segmentation,
+            )
 
         descent_vel, descent_decel = self._compute_stand_to_sit_kinematics(
             filt_hip_y=filt_hip_y,
@@ -285,10 +288,17 @@ class KinematicsExtractor:
         yaw_angles_rad = np.arcsin(np.clip(dx / max_w, -1.0, 1.0))
         yaw_angles_deg = np.degrees(np.unwrap(yaw_angles_rad))
 
-        # Filter angle
-        yaw_filt = butterworth_lowpass_filter(
-            yaw_angles_deg, cutoff_hz=min(1.5, 0.4 * self.fps), fs=self.fps
-        )
+        # Filter angle safely (scipy filtfilt order 4 requires at least 16 frames)
+        min_filter_len = 3 * (4 + 1) + 1
+        if len(yaw_angles_deg) >= min_filter_len:
+            yaw_filt = butterworth_lowpass_filter(
+                yaw_angles_deg, cutoff_hz=min(1.5, 0.4 * self.fps), fs=self.fps
+            )
+        elif len(yaw_angles_deg) > 3:
+            window = min(3, len(yaw_angles_deg))
+            yaw_filt = np.convolve(yaw_angles_deg, np.ones(window) / window, mode="same")
+        else:
+            yaw_filt = yaw_angles_deg
 
         turn_times = timestamps[sf:ef]
         angular_vel = np.abs(np.gradient(yaw_filt, turn_times))

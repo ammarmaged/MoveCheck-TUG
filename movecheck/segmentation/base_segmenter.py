@@ -23,6 +23,7 @@ class TUGPhase(str, Enum):
     WALK_BACK = "walk_back"
     TURN_AND_SIT = "turn_and_sit"
     COMPLETED = "completed"
+    ABORTED_OR_ASSISTED = "aborted_or_assisted"
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,14 @@ class SegmentationResult:
     start_frame: int
     end_frame: int
     phases: Dict[TUGPhase, PhaseInterval]
+    sts_attempts: int = 0
+    rocking_timestamps: List[float] = None
+    aborted_or_assisted: bool = False
+    abort_reason: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.rocking_timestamps is None:
+            object.__setattr__(self, "rocking_timestamps", [])
 
 
 class BaseSegmenter(ABC):

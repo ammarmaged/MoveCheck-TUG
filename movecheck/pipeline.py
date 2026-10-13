@@ -62,6 +62,8 @@ class TUGTrialResult:
             "baseline_torso_length": round(self.calibration_profile.baseline_torso_length, 4),
             "baseline_hip_y": round(self.calibration_profile.baseline_hip_y, 4),
             "baseline_trunk_angle_deg": round(self.calibration_profile.baseline_trunk_angle, 2),
+            "aborted_or_assisted": self.segmentation.aborted_or_assisted,
+            "abort_reason": self.segmentation.abort_reason or "",
         }
         # Merge duration and kinematics
         data.update(self.durations.as_dict())
