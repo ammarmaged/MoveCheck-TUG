@@ -11,7 +11,7 @@ Implements the exact thesis plan specifications:
   - State 5: Downward descent & 15-frame debounce stabilization at baseline
 """
 
-from typing import Dict
+from typing import Dict, List, Optional
 import numpy as np
 
 from movecheck.calibration.resting_buffer import CalibrationProfile
@@ -38,9 +38,11 @@ class CorridorSegmenter(BaseSegmenter):
         fps: float,
         debounce_frames: int = 5,
         completion_debounce_frames: int = 15,
+        watchdog_freeze_seconds: float = 5.0,
     ) -> None:
         super().__init__(profile, fps, debounce_frames)
         self.completion_debounce = completion_debounce_frames
+        self.watchdog_freeze_frames = int(watchdog_freeze_seconds * self.fps)
 
     def segment(
         self,
@@ -83,43 +85,75 @@ class CorridorSegmenter(BaseSegmenter):
             initial_facing_sign = 1.0
 
         # -------------------------------------------------------------
-        # STATE 1: Sit-to-Stand
+        # STATE 1: Sit-to-Stand (with in-FSM Rocking Retry Sub-loop)
+        # Thesis: Rocking oscillation before full stand increments STS_Attempts_Counter
         # -------------------------------------------------------------
         rise_thresh = base_y - max(2.5 * min(self.profile.hip_y_mad, 0.008), 0.08 * h_base)
         lean_thresh = base_trunk + max(2.5 * min(self.profile.trunk_angle_mad, 2.0), 3.0)
 
-        start_frame = None
+        start_frame: Optional[int] = None
         consecutive_triggers = 0
+        sts_attempts_counter = 0
+        rocking_timestamps: List[float] = []
 
-        for f in range(20, n_frames):
-            is_rising = hip_y[f] < rise_thresh
-            is_leaning = trunk[f] > lean_thresh
+        f_scan = 20
+        while f_scan < n_frames:
+            is_rising = hip_y[f_scan] < rise_thresh
+            is_leaning = trunk[f_scan] > lean_thresh
 
             if is_rising or is_leaning:
                 consecutive_triggers += 1
                 if consecutive_triggers >= self.debounce_frames:
-                    onset_candidate = max(0, f - self.debounce_frames + 1)
+                    onset_candidate = max(0, f_scan - self.debounce_frames + 1)
                     
                     # Verify sustained lift to reject rocking attempts
-                    horizon = min(n_frames, onset_candidate + int(1.5 * self.fps))
-                    min_y_horizon = np.min(hip_y[onset_candidate:horizon])
-                    if (base_y - min_y_horizon) >= (0.10 * h_base):
+                    check_horizon = min(n_frames, onset_candidate + int(1.5 * self.fps))
+                    min_y_horizon = np.min(hip_y[onset_candidate:check_horizon])
+                    lift_amplitude = base_y - min_y_horizon
+
+                    horizon_arg = onset_candidate + int(np.argmin(hip_y[onset_candidate:check_horizon]))
+                    post_lift_sub = hip_y[horizon_arg : min(n_frames, horizon_arg + int(1.0 * self.fps))]
+                    returned_to_seat = False
+                    if len(post_lift_sub) > 0:
+                        returned_to_seat = np.max(post_lift_sub) >= (base_y - 0.05 * h_base)
+
+                    if lift_amplitude >= (0.15 * h_base) and not (lift_amplitude < 0.35 * h_base and returned_to_seat):
+                        # Full chair-rise confirmed
                         start_frame = onset_candidate
                         break
                     else:
+                        # Incomplete rocking attempt: increment biomarker counter and timestamp
+                        sts_attempts_counter += 1
+                        rocking_timestamps.append(float(timestamps[onset_candidate]))
                         consecutive_triggers = 0
+                        f_scan = max(f_scan + 1, horizon_arg + int(0.25 * self.fps))
+                        continue
             else:
                 consecutive_triggers = 0
+            f_scan += 1
 
         if start_frame is None:
             raise RuntimeError("Could not detect TUG start event in corridor view.")
 
-        # Stand completion: Apex of vertical lift
+        # Stand completion:
+        # Locate vertical lift apex (lowest Y in image coordinates)
         search_window = min(n_frames, start_frame + int(self.fps * 2.5))
-        peak_lift_frame = start_frame + int(np.argmin(hip_y[start_frame:search_window]))
-        stand_frame = max(peak_lift_frame, start_frame + self.debounce_frames)
-        stand_y = float(hip_y[stand_frame])
+        apex_frame = start_frame + int(np.argmin(hip_y[start_frame:search_window]))
+        stand_y = float(hip_y[apex_frame])
         delta_y = max(base_y - stand_y, 0.03)
+
+        # Thesis specification: Pelvis reaches >= 85% standing height & velocity zero-crossing (Vy -> 0)
+        stand_85_y = base_y - 0.85 * delta_y
+        stand_frame = apex_frame
+
+        for f in range(start_frame + self.debounce_frames, apex_frame + 1):
+            reached_85 = hip_y[f] <= stand_85_y
+            velocity_settled = vel_y[f] >= -0.015  # Upward velocity decelerates toward zero
+            if reached_85 and velocity_settled:
+                stand_frame = f
+                break
+
+        stand_frame = max(stand_frame, start_frame + self.debounce_frames)
 
         # -------------------------------------------------------------
         # STATE 2: Walk-Out & STATE 3: 180° Turn (Cone Turn)
@@ -145,9 +179,48 @@ class CorridorSegmenter(BaseSegmenter):
                 break
 
         turn_apex = int(0.5 * scale_peak_idx + 0.5 * sign_flip_frame)
-        turn_half_win = int(0.6 * self.fps)
+        turn_half_win = max(int(0.5 * self.fps), 15)
+
+        # Dynamic turn boundaries based on shoulder compression and sign inversion
+        max_sh_w = float(np.nanmax(shoulder_widths[:turn_apex])) if turn_apex > 0 else 0.10
         turn_start = max(stand_frame + self.debounce_frames, turn_apex - turn_half_win)
-        turn_end = min(n_frames - int(2.0 * self.fps), turn_apex + turn_half_win)
+        for f in range(turn_apex - 2, stand_frame + self.debounce_frames, -1):
+            if np.sign(delta_x[f]) == initial_facing_sign and abs(delta_x[f]) >= 0.70 * max_sh_w:
+                turn_start = f
+                break
+        turn_start = max(stand_frame + self.debounce_frames, min(turn_start, turn_apex - turn_half_win))
+
+        turn_end = min(n_frames - 1, turn_apex + turn_half_win)
+        for f in range(turn_apex + 2, min(n_frames - int(1.5 * self.fps), turn_apex + int(2.5 * self.fps))):
+            if np.sign(delta_x[f]) != initial_facing_sign and abs(delta_x[f]) >= 0.70 * max_sh_w:
+                turn_end = f
+                break
+        turn_end = min(n_frames - int(1.5 * self.fps), max(turn_end, turn_apex + turn_half_win))
+
+        # -------------------------------------------------------------
+        # SAFETY WATCHDOG: Dwell-time freezing & stumble monitoring
+        # -------------------------------------------------------------
+        aborted = False
+        abort_reason = None
+        abort_frame = None
+
+        # Check if subject froze (> watchdog_freeze_seconds dwell time with no translation/scale change)
+        if (n_frames - stand_frame) >= self.watchdog_freeze_frames:
+            excursion_after_stand = float(np.max(np.abs(h_torso[stand_frame:] - h_torso[stand_frame])))
+            if excursion_after_stand < 0.10 * h_base:
+                aborted = True
+                abort_reason = "Safety Watchdog: Freezing of gait detected (>5.0s dwell time during outbound walk)."
+                abort_frame = stand_frame + self.watchdog_freeze_frames
+            else:
+                window_size = self.watchdog_freeze_frames
+                for wf in range(stand_frame, n_frames - window_size + 1, max(1, int(0.5 * self.fps))):
+                    sub_dh = np.abs(dh_dt[wf : wf + window_size])
+                    sub_range = float(np.max(h_torso[wf : wf + window_size]) - np.min(h_torso[wf : wf + window_size]))
+                    if np.mean(sub_dh) < 0.005 and sub_range < 0.05 * h_base:
+                        aborted = True
+                        abort_reason = "Safety Watchdog: Freezing of gait detected (>5.0s dwell time during outbound walk)."
+                        abort_frame = wf + window_size
+                        break
 
         # -------------------------------------------------------------
         # STATE 4: Walk-In (Walk-Back)
@@ -198,6 +271,9 @@ class CorridorSegmenter(BaseSegmenter):
 
         end_frame = min(n_frames - 1, max(end_frame, sit_start_frame + 1))
 
+        if aborted and abort_frame is not None:
+            end_frame = min(end_frame, abort_frame)
+
         # Subtask intervals
         phases: Dict[TUGPhase, PhaseInterval] = {
             TUGPhase.SIT_TO_STAND: PhaseInterval(
@@ -237,6 +313,15 @@ class CorridorSegmenter(BaseSegmenter):
             ),
         }
 
+        if aborted:
+            phases[TUGPhase.ABORTED_OR_ASSISTED] = PhaseInterval(
+                phase=TUGPhase.ABORTED_OR_ASSISTED,
+                start_frame=end_frame,
+                end_frame=end_frame,
+                start_time=float(timestamps[end_frame]),
+                end_time=float(timestamps[end_frame]),
+            )
+
         t_start = float(timestamps[start_frame])
         t_end = float(timestamps[end_frame])
 
@@ -247,4 +332,8 @@ class CorridorSegmenter(BaseSegmenter):
             start_frame=start_frame,
             end_frame=end_frame,
             phases=phases,
+            sts_attempts=sts_attempts_counter,
+            rocking_timestamps=rocking_timestamps,
+            aborted_or_assisted=aborted,
+            abort_reason=abort_reason,
         )
