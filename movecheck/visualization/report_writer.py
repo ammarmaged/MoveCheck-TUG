@@ -79,11 +79,8 @@ def generate_clinical_summary_text(metrics_data: Dict[str, Any]) -> str:
         f"  • Outbound Walk Speed   : {metrics_data.get('walk_out_speed_mps', 0.0):5.2f} m/s",
         f"  • Inbound Walk Speed    : {metrics_data.get('walk_in_speed_mps', 0.0):5.2f} m/s",
         f"  • Speed Ratio (In/Out)  : {metrics_data.get('speed_ratio', 0.0):5.2f}",
-        f"  • Turn Peak Ang Velocity: {metrics_data.get('turn_peak_angular_velocity_deg_s', 0.0):5.1f} °/s",
         f"  • Mid-Turn Steps (180° Turn Only): {metrics_data.get('turn_step_count', 0)} steps",
-        f"  • Cadence (Walk Bouts)  : {metrics_data.get('cadence_steps_per_min', 0.0):5.1f} steps/min (Total steps: {metrics_data.get('total_walking_steps', 0)})",
         f"  • Incomplete STS Rises  : {metrics_data.get('sts_rocking_attempts', 0)} rocking cycle(s)",
-        f"  • Stand-to-Sit Descent  : {metrics_data.get('stand_to_sit_descent_velocity_mps', 0.0):5.2f} m/s",
         "=" * 70,
         CLINICAL_DISCLAIMER,
         "=" * 70,
@@ -185,11 +182,8 @@ def export_clinical_summary_html(metrics_data: Dict[str, Any], output_path: Unio
         <tr><td>Outbound Walking Speed</td><td class="val">{metrics_data.get('walk_out_speed_mps', 0.0):.2f} m/s</td></tr>
         <tr><td>Inbound Walking Speed</td><td class="val">{metrics_data.get('walk_in_speed_mps', 0.0):.2f} m/s</td></tr>
         <tr><td>Speed Ratio (In / Out)</td><td class="val">{metrics_data.get('speed_ratio', 0.0):.2f}</td></tr>
-        <tr><td>Turn Peak Angular Velocity</td><td class="val">{metrics_data.get('turn_peak_angular_velocity_deg_s', 0.0):.1f} °/s</td></tr>
         <tr><td>Mid-Turn Steps (180° Turn Only)</td><td class="val">{metrics_data.get('turn_step_count', 0)} steps</td></tr>
-        <tr><td>Cadence</td><td class="val">{metrics_data.get('cadence_steps_per_min', 0.0):.1f} steps/min</td></tr>
         <tr><td>Incomplete Chair Rises</td><td class="val">{metrics_data.get('sts_rocking_attempts', 0)}</td></tr>
-        <tr><td>Stand-to-Sit Descent Speed</td><td class="val">{metrics_data.get('stand_to_sit_descent_velocity_mps', 0.0):.2f} m/s</td></tr>
       </table>
     </div>
   </div>

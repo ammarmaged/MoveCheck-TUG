@@ -89,13 +89,8 @@ def sample_trial_result(tmp_path):
         walk_out_speed_mps=1.5,
         walk_in_speed_mps=1.45,
         speed_ratio=0.97,
-        turn_peak_angular_velocity_deg_s=120.5,
         turn_step_count=3,
-        cadence_steps_per_min=98.0,
-        total_walking_steps=8,
         sts_rocking_attempts=0,
-        stand_to_sit_descent_velocity_mps=0.42,
-        stand_to_sit_descent_deceleration_mps2=1.1,
     )
 
     return TUGTrialResult(

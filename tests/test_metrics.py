@@ -163,12 +163,17 @@ def test_kinematics_extraction_flow(mock_profile, mock_segmentation_result):
     assert kinematics.walk_in_speed_mps > 0.0
     assert kinematics.speed_ratio > 0.0
     assert kinematics.turn_step_count >= 1
-    assert kinematics.cadence_steps_per_min >= 0.0
 
     # Verify dictionary export
     k_dict = kinematics.as_dict()
     assert "walk_out_speed_mps" in k_dict
     assert "turn_step_count" in k_dict
+    for removed_key in (
+        "turn_peak_angular_velocity_deg_s",
+        "cadence_steps_per_min",
+        "stand_to_sit_descent_velocity_mps",
+    ):
+        assert removed_key not in k_dict
     assert len(kinematics.summary()) > 30
 
 
