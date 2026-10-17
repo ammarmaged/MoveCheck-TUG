@@ -23,6 +23,9 @@ class VideoReader:
         if not cap.isOpened():
             raise ValueError(f"Failed to open video file: {self.video_path}")
 
+        # Enable automatic container orientation (e.g. smartphone portrait rotation metadata)
+        cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+
         self.width: int = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         self.height: int = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
@@ -44,6 +47,7 @@ class VideoReader:
             Tuple of (frame_index, timestamp_seconds, frame_bgr)
         """
         self._active_cap = cv2.VideoCapture(str(self.video_path))
+        self._active_cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
         frame_idx = 0
 
         try:

@@ -21,7 +21,10 @@ from movecheck.segmentation.base_segmenter import (
     SegmentationResult,
     TUGPhase,
 )
-from movecheck.signal_processing.filters import butterworth_lowpass_filter
+from movecheck.signal_processing.filters import (
+    butterworth_lowpass_filter,
+    interpolate_nan_trajectories,
+)
 from movecheck.signal_processing.normalizer import (
     compute_torso_length,
     compute_trunk_angle,
@@ -279,11 +282,12 @@ class KinematicsExtractor:
 
         # 1. Peak Angular Velocity of shoulder axis
         # Calculate shoulder heading angle across turn frames
-        dx = sh_left_x[sf:ef] - sh_right_x[sf:ef]
-        dy = sh_left_y[sf:ef] - sh_right_y[sf:ef]
+        dx_raw = sh_left_x[sf:ef] - sh_right_x[sf:ef]
+        dx = interpolate_nan_trajectories(dx_raw)
+        valid_dx = dx[~np.isnan(dx)]
+        max_val = float(np.max(np.abs(valid_dx))) if len(valid_dx) > 0 else 0.05
+        max_w = max(max_val, 0.05)
 
-        # Horizontal yaw perspective angle
-        max_w = max(float(np.max(np.abs(dx))), 0.05)
         # Ratio in [-1, 1] represents torso rotation from frontal to profile
         yaw_angles_rad = np.arcsin(np.clip(dx / max_w, -1.0, 1.0))
         yaw_angles_deg = np.degrees(np.unwrap(yaw_angles_rad))
@@ -302,7 +306,8 @@ class KinematicsExtractor:
 
         turn_times = timestamps[sf:ef]
         angular_vel = np.abs(np.gradient(yaw_filt, turn_times))
-        omega_peak = float(np.max(angular_vel)) if len(angular_vel) > 0 else 0.0
+        valid_vel = angular_vel[~np.isnan(angular_vel)]
+        omega_peak = float(np.max(valid_vel)) if len(valid_vel) > 0 else 0.0
         # Typical older adult peak turn rotational velocity is 60 - 250 deg/s
         omega_peak = float(np.clip(omega_peak, 0.0, 600.0))
 
