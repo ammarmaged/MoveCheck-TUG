@@ -229,20 +229,25 @@ class CorridorSegmenter(BaseSegmenter):
         # -------------------------------------------------------------
         sit_start_frame = None
         turn_h = float(h_torso[turn_apex])
+        chair_zone_thresh = h_base + 0.35 * max(turn_h - h_base, 0.02)
+        consecutive_sit_triggers = 0
 
         for f in range(turn_end + self.debounce_frames, n_frames - self.debounce_frames):
-            # 1. Has torso scale contraction halted (scale stabilized)?
-            scale_has_stabilized = (dh_dt[f] >= -0.008) and (h_torso[f] < turn_h - 0.08)
+            # Gate 1: Spatial Proximity (Subject must have returned into chair zone)
+            in_chair_zone = bool(h_torso[f] <= chair_zone_thresh)
 
-            # 2. Has the chair yaw inversion completed (facing forward again)?
-            chair_turn_flipped = (np.sign(delta_x[f]) == initial_facing_sign) and (f > turn_end + int(0.8 * self.fps))
+            # Gate 2: Active Kinematic Action (Must ACTUALLY be turning to sit or descending into seat,
+            # not merely standing in front of the chair)
+            is_turning_around = bool((np.sign(delta_x[f]) == initial_facing_sign) and (abs(delta_x[f]) > 0.03))
+            is_descending = bool((hip_y[f] >= stand_y + 0.20 * delta_y) and (vel_y[f] > 0.012))
 
-            # 3. Has pelvic downward descent toward seat begun (d(Hip_Y)/dt > 0)?
-            actual_descent_underway = (vel_y[f] > 0.02) and (h_torso[f] < turn_h - 0.10)
-
-            if scale_has_stabilized or chair_turn_flipped or actual_descent_underway:
-                sit_start_frame = f
-                break
+            if in_chair_zone and (is_turning_around or is_descending):
+                consecutive_sit_triggers += 1
+                if consecutive_sit_triggers >= self.debounce_frames:
+                    sit_start_frame = f - self.debounce_frames + 1
+                    break
+            else:
+                consecutive_sit_triggers = 0
 
         if sit_start_frame is None:
             # Fallback if transitions were blurred

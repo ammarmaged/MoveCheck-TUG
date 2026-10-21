@@ -163,14 +163,15 @@ def test_kinematics_extraction_flow(mock_profile, mock_segmentation_result):
     assert kinematics.walk_in_speed_mps > 0.0
     assert kinematics.speed_ratio > 0.0
     assert kinematics.turn_step_count >= 1
+    assert kinematics.cadence_steps_per_min >= 0.0
 
     # Verify dictionary export
     k_dict = kinematics.as_dict()
     assert "walk_out_speed_mps" in k_dict
     assert "turn_step_count" in k_dict
+    assert "cadence_steps_per_min" in k_dict
     for removed_key in (
         "turn_peak_angular_velocity_deg_s",
-        "cadence_steps_per_min",
         "stand_to_sit_descent_velocity_mps",
     ):
         assert removed_key not in k_dict
@@ -205,3 +206,35 @@ def test_kinematics_rocking_attempts_detection(mock_profile, mock_segmentation_r
 
     # Should detect at least 1 incomplete rocking attempt
     assert kinematics.sts_rocking_attempts >= 1
+
+
+def test_cadence_computation(mock_profile, mock_segmentation_result):
+    n_frames = 300
+    fps = 30.0
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+
+    landmarks[:, LandmarkIndex.LEFT_SHOULDER] = [0.40, 0.35, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_SHOULDER] = [0.60, 0.35, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HIP] = [0.45, 0.60, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HIP] = [0.55, 0.60, 0.0, 1.0]
+
+    # Inject periodic foot swings (e.g., ~0.8 Hz per foot, ~1.6 steps/sec) during ambulation (frames 60 to 240)
+    for f in range(60, 240):
+        # Alternate feet
+        landmarks[f, LandmarkIndex.LEFT_HEEL, 0] = 0.45 + 0.05 * np.sin(2.0 * np.pi * 0.8 * (f / fps))
+        landmarks[f, LandmarkIndex.LEFT_FOOT_INDEX, 0] = 0.45 + 0.05 * np.sin(2.0 * np.pi * 0.8 * (f / fps))
+        landmarks[f, LandmarkIndex.RIGHT_HEEL, 0] = 0.55 + 0.05 * np.cos(2.0 * np.pi * 0.8 * (f / fps))
+        landmarks[f, LandmarkIndex.RIGHT_FOOT_INDEX, 0] = 0.55 + 0.05 * np.cos(2.0 * np.pi * 0.8 * (f / fps))
+
+    kinematics = compute_kinematics(
+        landmarks_seq=landmarks,
+        timestamps=timestamps,
+        segmentation=mock_segmentation_result,
+        profile=mock_profile,
+        fps=fps,
+    )
+
+    assert kinematics.cadence_steps_per_min > 0.0
+    # For a simulated ~1.5 Hz swing, cadence should be in a plausible clinical range (e.g. 30 to 180 spm)
+    assert 20.0 <= kinematics.cadence_steps_per_min <= 200.0

@@ -39,8 +39,11 @@ class KinematicMetrics:
     # Turning dynamics (180° Turn)
     turn_step_count: int
 
+    # Spatiotemporal gait cadence
+    cadence_steps_per_min: float = 0.0
+
     # Transfer kinematics
-    sts_rocking_attempts: int
+    sts_rocking_attempts: int = 0
 
     def as_dict(self) -> Dict[str, Any]:
         """Returns flat dictionary representation for tabular exports (CSV/JSON)."""
@@ -48,6 +51,7 @@ class KinematicMetrics:
             "walk_out_speed_mps": round(self.walk_out_speed_mps, 3),
             "walk_in_speed_mps": round(self.walk_in_speed_mps, 3),
             "speed_ratio": round(self.speed_ratio, 3),
+            "cadence_steps_per_min": round(self.cadence_steps_per_min, 1),
             "turn_step_count": self.turn_step_count,
             "sts_rocking_attempts": self.sts_rocking_attempts,
         }
@@ -55,10 +59,11 @@ class KinematicMetrics:
     def summary(self) -> str:
         """Returns human-readable clinical summary of extracted kinematics."""
         return (
-            f"Gait Speeds:\n"
+            f"Gait Speeds & Cadence:\n"
             f"  • Outbound Walk  : {self.walk_out_speed_mps:.2f} m/s\n"
             f"  • Inbound Walk   : {self.walk_in_speed_mps:.2f} m/s\n"
             f"  • Speed Ratio    : {self.speed_ratio:.2f}\n"
+            f"  • Cadence        : {self.cadence_steps_per_min:.1f} steps/min\n"
             f"Turning Dynamics (180° Mid-Turn Only):\n"
             f"  • Mid-Turn Steps : {self.turn_step_count} steps\n"
             f"Transfer Performance:\n"
@@ -145,7 +150,14 @@ class KinematicsExtractor:
             phases=phases,
         )
 
-        # 4. Transfer Kinematics: Rocking Attempts
+        # 4. Spatiotemporal Gait Cadence (Steps per Minute)
+        cadence_spm = self._compute_cadence(
+            landmarks_seq=landmarks_seq,
+            phases=phases,
+            turn_steps=turn_steps,
+        )
+
+        # 5. Transfer Kinematics: Rocking Attempts
         if segmentation.sts_attempts > 0:
             rocking_count = segmentation.sts_attempts
         else:
@@ -158,6 +170,7 @@ class KinematicsExtractor:
             walk_out_speed_mps=v_out,
             walk_in_speed_mps=v_in,
             speed_ratio=speed_ratio,
+            cadence_steps_per_min=cadence_spm,
             turn_step_count=turn_steps,
             sts_rocking_attempts=rocking_count,
         )
@@ -210,22 +223,18 @@ class KinematicsExtractor:
 
         return v_out, v_in, speed_ratio
 
-    def _compute_turn_step_count(
+    def _count_steps_in_window(
         self,
         landmarks_seq: np.ndarray,
-        phases: Dict[TUGPhase, PhaseInterval],
+        sf: int,
+        ef: int,
+        min_step_dist_sec: float = 0.20,
+        prominence: float = 0.005,
     ) -> int:
-        """Calculates the step count taken during the 180° mid-turn."""
-        turn_interval = phases.get(TUGPhase.MID_TURN)
-        if not turn_interval or turn_interval.duration <= 0.05:
-            return 1
-
-        sf = turn_interval.start_frame
-        ef = turn_interval.end_frame
+        """Counts foot step peaks in frame range [sf, ef] using foot speed signals."""
         if ef <= sf + 2:
-            return 1
+            return 0
 
-        # Turn Step Count (foot acceleration/speed peaks during turn)
         left_heel = landmarks_seq[sf:ef, LandmarkIndex.LEFT_HEEL, :2]
         right_heel = landmarks_seq[sf:ef, LandmarkIndex.RIGHT_HEEL, :2]
         left_toe = landmarks_seq[sf:ef, LandmarkIndex.LEFT_FOOT_INDEX, :2]
@@ -238,15 +247,69 @@ class KinematicsExtractor:
             np.gradient(right_toe, axis=0), axis=1
         )
 
-        min_step_dist = max(int(0.20 * self.fps), 3)  # At least 200 ms between steps of same foot
-        l_peaks, _ = signal.find_peaks(left_foot_speed, distance=min_step_dist, prominence=0.005)
-        r_peaks, _ = signal.find_peaks(right_foot_speed, distance=min_step_dist, prominence=0.005)
+        min_step_dist = max(int(min_step_dist_sec * self.fps), 3)  # At least 200 ms between steps of same foot
+        l_peaks, _ = signal.find_peaks(left_foot_speed, distance=min_step_dist, prominence=prominence)
+        r_peaks, _ = signal.find_peaks(right_foot_speed, distance=min_step_dist, prominence=prominence)
 
-        total_turn_steps = len(l_peaks) + len(r_peaks)
+        return len(l_peaks) + len(r_peaks)
+
+    def _compute_turn_step_count(
+        self,
+        landmarks_seq: np.ndarray,
+        phases: Dict[TUGPhase, PhaseInterval],
+    ) -> int:
+        """Calculates the step count taken during the 180° mid-turn."""
+        turn_interval = phases.get(TUGPhase.MID_TURN)
+        if not turn_interval or turn_interval.duration <= 0.05:
+            return 1
+
+        total_turn_steps = self._count_steps_in_window(
+            landmarks_seq=landmarks_seq,
+            sf=turn_interval.start_frame,
+            ef=turn_interval.end_frame,
+        )
         # Frail adults take 4-8 steps, healthy take 1-2 steps. Clamp minimum to 1
-        total_turn_steps = max(1, total_turn_steps)
+        return max(1, total_turn_steps)
 
-        return total_turn_steps
+    def _compute_cadence(
+        self,
+        landmarks_seq: np.ndarray,
+        phases: Dict[TUGPhase, PhaseInterval],
+        turn_steps: int,
+    ) -> float:
+        """
+        Calculates cadence in steps per minute (SPM) over active ambulation.
+        Cadence = (Total Ambulation Steps / Total Ambulation Duration in Minutes).
+        """
+        out_interval = phases.get(TUGPhase.WALK_OUT)
+        turn_interval = phases.get(TUGPhase.MID_TURN)
+        in_interval = phases.get(TUGPhase.WALK_BACK)
+
+        walk_out_steps = 0
+        if out_interval and out_interval.duration > 0.05:
+            walk_out_steps = self._count_steps_in_window(
+                landmarks_seq, out_interval.start_frame, out_interval.end_frame
+            )
+
+        walk_in_steps = 0
+        if in_interval and in_interval.duration > 0.05:
+            walk_in_steps = self._count_steps_in_window(
+                landmarks_seq, in_interval.start_frame, in_interval.end_frame
+            )
+
+        total_steps = walk_out_steps + turn_steps + walk_in_steps
+
+        # Total ambulation duration (Walk-Out + Mid-Turn + Walk-In)
+        ambulation_sec = 0.0
+        for interval in (out_interval, turn_interval, in_interval):
+            if interval and interval.duration > 0:
+                ambulation_sec += interval.duration
+
+        if ambulation_sec > 0.1 and total_steps > 0:
+            cadence = (total_steps / ambulation_sec) * 60.0
+            return float(round(cadence, 1))
+
+        return 0.0
 
     def _compute_sts_rocking_attempts(
         self,
