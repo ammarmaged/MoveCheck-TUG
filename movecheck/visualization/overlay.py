@@ -90,72 +90,143 @@ def draw_hud(
     total_clinical_duration: float,
     viewpoint_name: str,
     omega: float,
+    sts_attempts_current: int = 0,
+    sts_attempts_total: int = 0,
 ) -> None:
-    """Draws the semi-transparent top HUD banner with real-time phase badge and stopwatch."""
+    """Draws a clean, non-overlapping responsive HUD banner with real-time phase badge, stopwatch, and attempt counter."""
     h, w, _ = frame.shape
+
+    # Determine whether attempts badge is active
+    show_attempts = (sts_attempts_total > 0) or (current_phase == TUGPhase.SIT_TO_STAND)
+    banner_h = 120 if show_attempts else 95
 
     # Semi-transparent top HUD bar
     overlay = frame.copy()
-    cv2.rectangle(overlay, (0, 0), (w, 95), (20, 20, 20), -1)
-    cv2.addWeighted(overlay, 0.75, frame, 0.25, 0, frame)
+    cv2.rectangle(overlay, (0, 0), (w, banner_h), (20, 20, 20), -1)
+    cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
 
     phase_color = PHASE_COLORS.get(current_phase, (255, 255, 255))
     phase_label = current_phase.value.replace("_", " ").upper()
 
-    # 1. Phase Badge (Top Left)
-    cv2.rectangle(frame, (15, 15), (280, 50), phase_color, -1)
+    # Dynamic scaling for small / portrait videos
+    scale = 0.55 if w <= 720 else 0.65
+    font = cv2.FONT_HERSHEY_DUPLEX
+
+    # -------------------------------------------------------------
+    # ROW 1 (y: 12 to 46): Phase Badge (Left) & Clinical Stopwatch (Right)
+    # -------------------------------------------------------------
+    # 1. Phase Badge (Left)
+    p_text_w = cv2.getTextSize(phase_label, font, scale, 1)[0][0]
+    p_badge_w = p_text_w + 20
+    cv2.rectangle(frame, (15, 12), (15 + p_badge_w, 46), phase_color, -1)
     cv2.putText(
         frame,
         phase_label,
-        (25, 40),
-        cv2.FONT_HERSHEY_DUPLEX,
-        0.65,
+        (25, 36),
+        font,
+        scale,
         (0, 0, 0),
-        2,
-        cv2.LINE_AA,
-    )
-
-    # 2. Viewpoint & Frame Index
-    cv2.putText(
-        frame,
-        f"View: {viewpoint_name.upper()} (Omega={omega:.2f})  |  Frame: {frame_idx}",
-        (15, 75),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.50,
-        (200, 200, 200),
         1,
         cv2.LINE_AA,
     )
 
-    # 3. Clinical Stopwatch (Top Right)
+    # 2. Clinical Stopwatch (Right)
     timer_text = f"TUG: {clinical_time:5.2f} s"
     if current_phase == TUGPhase.COMPLETED:
         timer_text = f"TUG: {total_clinical_duration:5.2f} s (FINAL)"
 
-    text_size = cv2.getTextSize(timer_text, cv2.FONT_HERSHEY_DUPLEX, 0.9, 2)[0]
-    timer_x = w - text_size[0] - 20
+    t_scale = 0.70 if w <= 720 else 0.85
+    t_size = cv2.getTextSize(timer_text, font, t_scale, 2)[0]
+    timer_x = max(15 + p_badge_w + 10, w - t_size[0] - 15)
+    timer_color = (0, 240, 255) if current_phase != TUGPhase.IDLE_SEATED else (180, 180, 180)
     cv2.putText(
         frame,
         timer_text,
-        (timer_x, 42),
-        cv2.FONT_HERSHEY_DUPLEX,
-        0.9,
-        (0, 255, 255) if current_phase != TUGPhase.IDLE_SEATED else (180, 180, 180),
+        (timer_x, 37),
+        font,
+        t_scale,
+        timer_color,
         2,
         cv2.LINE_AA,
     )
 
-    # Video stream timeline
-    cv2.putText(
-        frame,
-        f"Video Clock: {t_sec:5.2f} s",
-        (timer_x, 75),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.50,
-        (180, 180, 180),
-        1,
-        cv2.LINE_AA,
-    )
+    # -------------------------------------------------------------
+    # ROW 2 (y: 52 to 82): STS Incomplete Rise Badge & Video Clock
+    # -------------------------------------------------------------
+    if show_attempts:
+        badge_text = f"STS ATTEMPTS: {sts_attempts_current}"
+        badge_color = (0, 165, 255) if sts_attempts_current > 0 else (90, 90, 90)
+        att_scale = 0.50 if w <= 720 else 0.58
+        att_w = cv2.getTextSize(badge_text, font, att_scale, 1)[0][0]
+        att_badge_w = att_w + 20
+        cv2.rectangle(frame, (15, 52), (15 + att_badge_w, 82), badge_color, -1)
+        cv2.putText(
+            frame,
+            badge_text,
+            (25, 73),
+            font,
+            att_scale,
+            (0, 0, 0),
+            1,
+            cv2.LINE_AA,
+        )
+
+        # Video Clock (Right of Row 2)
+        clock_text = f"Clock: {t_sec:5.2f} s"
+        c_size = cv2.getTextSize(clock_text, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)[0]
+        clock_x = max(15 + att_badge_w + 10, w - c_size[0] - 15)
+        cv2.putText(
+            frame,
+            clock_text,
+            (clock_x, 73),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.48,
+            (180, 180, 180),
+            1,
+            cv2.LINE_AA,
+        )
+
+        # -------------------------------------------------------------
+        # ROW 3 (y: 88 to 112): Metadata (Viewpoint & Frame Index)
+        # -------------------------------------------------------------
+        meta_text = f"View: {viewpoint_name.upper()} ({omega:.1f})  |  Frame: {frame_idx}"
+        cv2.putText(
+            frame,
+            meta_text,
+            (15, 107),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.44,
+            (180, 180, 180),
+            1,
+            cv2.LINE_AA,
+        )
+    else:
+        # Standard 2-row layout when no attempts occurred
+        clock_text = f"Clock: {t_sec:5.2f} s"
+        c_size = cv2.getTextSize(clock_text, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)[0]
+        clock_x = w - c_size[0] - 15
+        cv2.putText(
+            frame,
+            clock_text,
+            (clock_x, 75),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.48,
+            (180, 180, 180),
+            1,
+            cv2.LINE_AA,
+        )
+
+        meta_text = f"View: {viewpoint_name.upper()} ({omega:.1f})  |  Frame: {frame_idx}"
+        cv2.putText(
+            frame,
+            meta_text,
+            (15, 75),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.46,
+            (180, 180, 180),
+            1,
+            cv2.LINE_AA,
+        )
 
 
 def determine_phase_for_frame(frame_idx: int, seg_result: SegmentationResult) -> TUGPhase:
@@ -200,6 +271,11 @@ def annotate_frame(
     else:
         clinical_time = max(0.0, t_sec - seg_result.t_start)
 
+    # Incomplete chair-rise count up to current video timestamp
+    current_attempts = 0
+    if seg_result.rocking_timestamps:
+        current_attempts = sum(1 for t in seg_result.rocking_timestamps if t <= (t_sec + 0.05))
+
     draw_skeleton(out, landmarks)
     draw_hud(
         frame=out,
@@ -210,6 +286,8 @@ def annotate_frame(
         total_clinical_duration=seg_result.total_duration,
         viewpoint_name=viewpoint_name,
         omega=omega,
+        sts_attempts_current=current_attempts,
+        sts_attempts_total=seg_result.sts_attempts,
     )
     return out
 

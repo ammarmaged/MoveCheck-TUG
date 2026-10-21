@@ -53,6 +53,8 @@ class SegmentationResult:
     rocking_timestamps: List[float] = None
     aborted_or_assisted: bool = False
     abort_reason: Optional[str] = None
+    final_rise_frame: Optional[int] = None
+    final_rise_time: Optional[float] = None
 
     def __post_init__(self) -> None:
         if self.rocking_timestamps is None:

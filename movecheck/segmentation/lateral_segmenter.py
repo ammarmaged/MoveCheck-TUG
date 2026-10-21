@@ -84,6 +84,8 @@ class LateralSegmenter(BaseSegmenter):
         lean_thresh = base_trunk + max(2.5 * min(self.profile.trunk_angle_mad, 2.0), 4.0)
 
         start_frame: Optional[int] = None
+        first_attempt_frame: Optional[int] = None
+        final_rise_frame: Optional[int] = None
         consecutive_triggers = 0
         sts_attempts_counter = 0
         rocking_timestamps: List[float] = []
@@ -97,42 +99,53 @@ class LateralSegmenter(BaseSegmenter):
                 consecutive_triggers += 1
                 if consecutive_triggers >= self.debounce_frames:
                     onset_candidate = max(0, f_scan - self.debounce_frames + 1)
+                    if first_attempt_frame is None:
+                        first_attempt_frame = onset_candidate
 
                     # Look ahead to verify if this attempt achieves sustained vertical lift
                     check_horizon = min(n_frames, onset_candidate + int(1.5 * self.fps))
-                    min_y_horizon = np.min(hip_y[onset_candidate:check_horizon])
+                    min_y_horizon = float(np.min(hip_y[onset_candidate:check_horizon]))
                     lift_amplitude = base_y - min_y_horizon
 
                     # Check if this was an incomplete rocking oscillation that returned downward
                     horizon_arg = onset_candidate + int(np.argmin(hip_y[onset_candidate:check_horizon]))
-                    post_lift_sub = hip_y[horizon_arg : min(n_frames, horizon_arg + int(1.0 * self.fps))]
+                    post_lift_sub = hip_y[horizon_arg : min(n_frames, horizon_arg + int(1.2 * self.fps))]
+
+                    drop_back = float(np.max(post_lift_sub) - min_y_horizon) if len(post_lift_sub) > 0 else 0.0
                     returned_to_seat = False
                     if len(post_lift_sub) > 0:
-                        returned_to_seat = np.max(post_lift_sub) >= (base_y - 0.05 * l_torso)
+                        returned_to_seat = (
+                            drop_back >= 0.40 * max(lift_amplitude, 0.01)
+                            or np.max(post_lift_sub) >= (base_y - 0.15 * l_torso)
+                        )
 
-                    if lift_amplitude >= (0.15 * l_torso) and not (lift_amplitude < 0.35 * l_torso and returned_to_seat):
+                    if lift_amplitude >= (0.30 * l_torso) and not returned_to_seat:
                         # Full chair-rise confirmed
-                        start_frame = onset_candidate
+                        final_rise_frame = onset_candidate
                         break
                     else:
                         # Incomplete rocking attempt: increment biomarker counter and timestamp
                         sts_attempts_counter += 1
                         rocking_timestamps.append(float(timestamps[onset_candidate]))
                         consecutive_triggers = 0
-                        # Advance scan pointer past this rocking oscillation
-                        f_scan = max(f_scan + 1, horizon_arg + int(0.25 * self.fps))
+                        # Advance scan pointer past this rocking oscillation and return-to-seat recovery
+                        return_arg = horizon_arg + int(np.argmax(post_lift_sub)) if len(post_lift_sub) > 0 else horizon_arg
+                        f_scan = max(onset_candidate + int(1.0 * self.fps), return_arg + int(0.25 * self.fps))
                         continue
             else:
                 consecutive_triggers = 0
             f_scan += 1
 
-        if start_frame is None:
+        if final_rise_frame is None:
             raise RuntimeError("Could not detect TUG start event: patient remained seated.")
 
+        # TUG trial and Sit-to-Stand begin on the initial movement attempt to stand
+        start_frame = first_attempt_frame if first_attempt_frame is not None else final_rise_frame
+
         # Stand completion:
-        # Locate vertical lift apex (lowest Y in image coordinates)
-        search_window = min(n_frames, start_frame + int(self.fps * 2.5))
-        apex_frame = start_frame + int(np.argmin(hip_y[start_frame:search_window]))
+        # Locate vertical lift apex (lowest Y in image coordinates) starting from the true rise
+        search_window = min(n_frames, final_rise_frame + int(self.fps * 2.5))
+        apex_frame = final_rise_frame + int(np.argmin(hip_y[final_rise_frame:search_window]))
         stand_y = float(hip_y[apex_frame])
         delta_y = max(base_y - stand_y, 0.04)
 
@@ -140,14 +153,14 @@ class LateralSegmenter(BaseSegmenter):
         stand_85_y = base_y - 0.85 * delta_y
         stand_frame = apex_frame
 
-        for f in range(start_frame + self.debounce_frames, apex_frame + 1):
+        for f in range(final_rise_frame + self.debounce_frames, apex_frame + 1):
             reached_85 = hip_y[f] <= stand_85_y
             velocity_settled = vel_y[f] >= -0.015  # Upward velocity decelerates toward zero
             if reached_85 and velocity_settled:
                 stand_frame = f
                 break
 
-        stand_frame = max(stand_frame, start_frame + self.debounce_frames)
+        stand_frame = max(stand_frame, final_rise_frame + self.debounce_frames)
 
         # -------------------------------------------------------------
         # STATE 2: Walk-Out & STATE 3: Dynamic 180° Turn
@@ -224,9 +237,10 @@ class LateralSegmenter(BaseSegmenter):
         for f in range(turn_end, n_frames):
             dist_to_base = abs(hip_x[f] - base_x)
             in_chair_zone = dist_to_base <= max(0.25 * total_travel_distance, 0.40 * l_torso)
-            descent_started = hip_y[f] >= (stand_y + 0.25 * delta_y)
+            descent_started = hip_y[f] >= (stand_y + 0.20 * delta_y)
+            trunk_flexing = trunk[f] >= (base_trunk + 10.0)
 
-            if in_chair_zone and descent_started:
+            if in_chair_zone and (descent_started or trunk_flexing):
                 sit_start_frame = f
                 break
 
@@ -320,4 +334,6 @@ class LateralSegmenter(BaseSegmenter):
             rocking_timestamps=rocking_timestamps,
             aborted_or_assisted=aborted,
             abort_reason=abort_reason,
+            final_rise_frame=final_rise_frame,
+            final_rise_time=float(timestamps[final_rise_frame]),
         )

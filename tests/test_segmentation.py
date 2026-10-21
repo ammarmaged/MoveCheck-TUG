@@ -177,7 +177,8 @@ def test_lateral_segmenter_sts_rocking_attempts_counter(mock_lateral_profile):
 
     assert result.sts_attempts >= 1, "Failed to increment sts_attempts counter in FSM"
     assert len(result.rocking_timestamps) >= 1, "Failed to record rocking timestamps"
-    assert result.start_frame >= 65, "Start frame should be at true rise, not rocking attempt"
+    assert result.start_frame <= 35, "Start frame should begin when patient first attempts to stand"
+    assert result.final_rise_frame >= 65, "Final rise frame should be at true rise"
 
 
 def test_lateral_segmenter_safety_watchdog_freeze(mock_lateral_profile):
@@ -245,7 +246,8 @@ def test_corridor_segmenter_sts_rocking_attempts_counter(mock_corridor_profile):
 
     assert result.sts_attempts >= 1, "Failed to increment sts_attempts counter in Corridor FSM"
     assert len(result.rocking_timestamps) >= 1, "Failed to record rocking timestamps in Corridor FSM"
-    assert result.start_frame >= 60, "Start frame should be at true rise, not rocking attempt"
+    assert result.start_frame <= 35, "Start frame should begin when patient first attempts to stand"
+    assert result.final_rise_frame >= 60, "Final rise frame should be at true rise"
 
 
 def test_corridor_segmenter_safety_watchdog_freeze(mock_corridor_profile):
