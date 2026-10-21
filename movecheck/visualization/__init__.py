@@ -16,6 +16,7 @@ from movecheck.visualization.overlay import (
 from movecheck.visualization.report_writer import (
     CLINICAL_DISCLAIMER,
     export_clinical_summary_html,
+    export_frame_data_csv,
     export_trial_csv,
     export_trial_json,
     generate_clinical_summary_text,
@@ -31,6 +32,7 @@ __all__ = [
     "render_annotated_video",
     "CLINICAL_DISCLAIMER",
     "export_clinical_summary_html",
+    "export_frame_data_csv",
     "export_trial_csv",
     "export_trial_json",
     "generate_clinical_summary_text",

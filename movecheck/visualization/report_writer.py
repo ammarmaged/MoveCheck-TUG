@@ -9,7 +9,16 @@ from datetime import datetime
 import json
 from pathlib import Path
 from typing import Any, Dict, Union
+import numpy as np
 import pandas as pd
+
+from movecheck.pose.pose_tracker import LandmarkIndex
+from movecheck.signal_processing.filters import butterworth_lowpass_filter
+from movecheck.signal_processing.normalizer import (
+    compute_torso_length,
+    compute_trunk_angle,
+)
+from movecheck.visualization.overlay import determine_phase_for_frame
 
 CLINICAL_DISCLAIMER = (
     "ASSISTIVE SCREENING REPORT: This software provides objective biomechanical measurements "
@@ -199,4 +208,117 @@ def export_clinical_summary_html(metrics_data: Dict[str, Any], output_path: Unio
 """
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(html_content)
+    return output_path
+
+
+def export_frame_data_csv(
+    landmarks_seq: np.ndarray,
+    timestamps: np.ndarray,
+    segmentation: Any,
+    profile: Any,
+    fps: float,
+    output_path: Union[str, Path],
+) -> Path:
+    """
+    Exports comprehensive frame-by-frame kinematic diagnostic telemetry to a CSV file.
+
+    Columns include:
+      - frame_idx, timestamp_sec, phase
+      - mid_hip_y_raw, mid_hip_y_filt, vel_y
+      - mid_hip_x_raw, mid_hip_x_filt, vel_x
+      - torso_length_raw, torso_length_filt, dh_dt
+      - shoulder_delta_x_raw, shoulder_delta_x_filt, shoulder_width_filt
+      - trunk_angle_raw_deg, trunk_angle_filt_deg
+      - left_foot_speed, right_foot_speed
+      - left_heel_x, left_heel_y, right_heel_x, right_heel_y
+      - baseline_hip_y, baseline_torso_length, viewpoint_mode
+    """
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    n_frames = len(landmarks_seq)
+    fps = max(float(fps), 1.0)
+
+    # 1. Determine active phase for each frame
+    frame_phases = [
+        determine_phase_for_frame(f, segmentation).value for f in range(n_frames)
+    ]
+
+    # 2. Extract raw coordinates
+    mid_hip_y_raw = (
+        landmarks_seq[:, LandmarkIndex.LEFT_HIP, 1]
+        + landmarks_seq[:, LandmarkIndex.RIGHT_HIP, 1]
+    ) / 2.0
+    mid_hip_x_raw = (
+        landmarks_seq[:, LandmarkIndex.LEFT_HIP, 0]
+        + landmarks_seq[:, LandmarkIndex.RIGHT_HIP, 0]
+    ) / 2.0
+
+    shoulder_delta_x_raw = (
+        landmarks_seq[:, LandmarkIndex.LEFT_SHOULDER, 0]
+        - landmarks_seq[:, LandmarkIndex.RIGHT_SHOULDER, 0]
+    )
+
+    torso_lengths_raw = np.array([compute_torso_length(lm) for lm in landmarks_seq])
+    trunk_angles_raw = np.array([compute_trunk_angle(lm) for lm in landmarks_seq])
+
+    # 3. Filtered trajectories
+    hip_y_filt = butterworth_lowpass_filter(mid_hip_y_raw, cutoff_hz=1.2, fs=fps)
+    hip_x_filt = butterworth_lowpass_filter(mid_hip_x_raw, cutoff_hz=1.2, fs=fps)
+    torso_lengths_filt = butterworth_lowpass_filter(torso_lengths_raw, cutoff_hz=1.0, fs=fps)
+    trunk_angles_filt = butterworth_lowpass_filter(trunk_angles_raw, cutoff_hz=1.2, fs=fps)
+    shoulder_delta_x_filt = butterworth_lowpass_filter(shoulder_delta_x_raw, cutoff_hz=1.0, fs=fps)
+    shoulder_width_filt = np.abs(shoulder_delta_x_filt)
+
+    # 4. Velocities
+    vel_y = np.gradient(hip_y_filt, timestamps)
+    vel_x = np.gradient(hip_x_filt, timestamps)
+    dh_dt = np.gradient(torso_lengths_filt, timestamps)
+
+    # 5. Foot tracking and foot speeds
+    left_heel = landmarks_seq[:, LandmarkIndex.LEFT_HEEL, :2]
+    right_heel = landmarks_seq[:, LandmarkIndex.RIGHT_HEEL, :2]
+    left_toe = landmarks_seq[:, LandmarkIndex.LEFT_FOOT_INDEX, :2]
+    right_toe = landmarks_seq[:, LandmarkIndex.RIGHT_FOOT_INDEX, :2]
+
+    left_foot_speed = np.linalg.norm(np.gradient(left_heel, axis=0), axis=1) + np.linalg.norm(
+        np.gradient(left_toe, axis=0), axis=1
+    )
+    right_foot_speed = np.linalg.norm(np.gradient(right_heel, axis=0), axis=1) + np.linalg.norm(
+        np.gradient(right_toe, axis=0), axis=1
+    )
+
+    # 6. Build DataFrame
+    df = pd.DataFrame(
+        {
+            "frame_idx": np.arange(n_frames),
+            "timestamp_sec": np.round(timestamps, 3),
+            "phase": frame_phases,
+            "mid_hip_y_raw": np.round(mid_hip_y_raw, 4),
+            "mid_hip_y_filt": np.round(hip_y_filt, 4),
+            "vel_y": np.round(vel_y, 4),
+            "mid_hip_x_raw": np.round(mid_hip_x_raw, 4),
+            "mid_hip_x_filt": np.round(hip_x_filt, 4),
+            "vel_x": np.round(vel_x, 4),
+            "torso_length_raw": np.round(torso_lengths_raw, 4),
+            "torso_length_filt": np.round(torso_lengths_filt, 4),
+            "dh_dt": np.round(dh_dt, 4),
+            "shoulder_delta_x_raw": np.round(shoulder_delta_x_raw, 4),
+            "shoulder_delta_x_filt": np.round(shoulder_delta_x_filt, 4),
+            "shoulder_width_filt": np.round(shoulder_width_filt, 4),
+            "trunk_angle_raw_deg": np.round(trunk_angles_raw, 2),
+            "trunk_angle_filt_deg": np.round(trunk_angles_filt, 2),
+            "left_foot_speed": np.round(left_foot_speed, 4),
+            "right_foot_speed": np.round(right_foot_speed, 4),
+            "left_heel_x": np.round(left_heel[:, 0], 4),
+            "left_heel_y": np.round(left_heel[:, 1], 4),
+            "right_heel_x": np.round(right_heel[:, 0], 4),
+            "right_heel_y": np.round(right_heel[:, 1], 4),
+            "baseline_hip_y": np.round(profile.baseline_hip_y, 4),
+            "baseline_torso_length": np.round(profile.baseline_torso_length, 4),
+            "viewpoint_mode": profile.viewpoint.mode.value,
+        }
+    )
+
+    df.to_csv(output_path, index=False)
     return output_path

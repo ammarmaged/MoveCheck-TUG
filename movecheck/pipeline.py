@@ -25,6 +25,7 @@ from movecheck.visualization.overlay import render_annotated_video
 from movecheck.visualization.report_writer import (
     CLINICAL_DISCLAIMER,
     export_clinical_summary_html,
+    export_frame_data_csv,
     export_trial_csv,
     export_trial_json,
     generate_clinical_summary_text,
@@ -120,6 +121,7 @@ class TUGPipeline:
         video_path: Union[str, Path],
         save_overlay: bool = False,
         save_csv: bool = False,
+        save_frame_data: bool = False,
         save_json: bool = False,
         save_report: bool = False,
         output_dir: Optional[Union[str, Path]] = "data/outputs",
@@ -240,7 +242,7 @@ class TUGPipeline:
         )
 
         # 4. Optional Exports (each video has its own folder)
-        if output_dir and (save_overlay or save_csv or save_json or save_report):
+        if output_dir and (save_overlay or save_csv or save_frame_data or save_json or save_report):
             stem = video_file.stem
             trial_out_dir = Path(output_dir) / stem
             trial_out_dir.mkdir(parents=True, exist_ok=True)
@@ -267,6 +269,19 @@ class TUGPipeline:
                 export_trial_csv(metrics_dict, csv_path)
                 if verbose:
                     print(f"       -> Saved CSV metrics  : {csv_path}")
+
+            if save_csv or save_frame_data:
+                frame_csv_path = trial_out_dir / f"{stem}_frame_data.csv"
+                export_frame_data_csv(
+                    landmarks_seq=landmarks_arr,
+                    timestamps=timestamps_arr,
+                    segmentation=seg_result,
+                    profile=calibration_profile,
+                    fps=reader.fps,
+                    output_path=frame_csv_path,
+                )
+                if verbose:
+                    print(f"       -> Saved Frame CSV    : {frame_csv_path}")
 
             if save_json:
                 json_path = trial_out_dir / f"{stem}_metrics.json"

@@ -24,6 +24,7 @@ from movecheck.segmentation.base_segmenter import (
 from movecheck.visualization.report_writer import (
     CLINICAL_DISCLAIMER,
     export_clinical_summary_html,
+    export_frame_data_csv,
     export_trial_csv,
     export_trial_json,
 )
@@ -136,6 +137,18 @@ def test_trial_result_exports(sample_trial_result, tmp_path):
     html_file = tmp_path / "test_out.html"
     export_clinical_summary_html(data, html_file)
     assert html_file.is_file()
+
+    # Frame data telemetry export
+    frame_csv_file = tmp_path / "test_frames.csv"
+    export_frame_data_csv(
+        landmarks_seq=sample_trial_result.landmarks_seq,
+        timestamps=sample_trial_result.timestamps,
+        segmentation=sample_trial_result.segmentation,
+        profile=sample_trial_result.calibration_profile,
+        fps=sample_trial_result.fps,
+        output_path=frame_csv_file,
+    )
+    assert frame_csv_file.is_file()
 
     # Verify disclaimer is present
     summary_text = sample_trial_result.summary()
