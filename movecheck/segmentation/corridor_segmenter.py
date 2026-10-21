@@ -156,22 +156,37 @@ class CorridorSegmenter(BaseSegmenter):
         start_frame = first_attempt_frame if first_attempt_frame is not None else final_rise_frame
 
         # Stand completion:
-        # Locate vertical lift apex (lowest Y in image coordinates) starting from the true rise
-        search_window = min(n_frames, final_rise_frame + int(self.fps * 2.5))
+        # Locate vertical lift apex (lowest Y in image coordinates) across a wide physiological window (up to 6.0s)
+        search_window = min(n_frames, final_rise_frame + int(self.fps * 6.0))
         apex_frame = final_rise_frame + int(np.argmin(hip_y[final_rise_frame:search_window]))
         stand_y = float(hip_y[apex_frame])
         delta_y = max(base_y - stand_y, 0.03)
 
-        # Thesis specification: Pelvis reaches >= 85% standing height & velocity zero-crossing (Vy -> 0)
+        # Pelvis reaches >= 85% standing height & velocity zero-crossing (Vy -> 0)
         stand_85_y = base_y - 0.85 * delta_y
-        stand_frame = apex_frame
+        upright_trunk_thresh = base_trunk + max(2.5 * min(self.profile.trunk_angle_mad, 2.0), 15.0)
 
-        for f in range(final_rise_frame + self.debounce_frames, apex_frame + 1):
+        stand_frame = apex_frame
+        found_upright = False
+        for f in range(final_rise_frame + self.debounce_frames, search_window):
             reached_85 = hip_y[f] <= stand_85_y
             velocity_settled = vel_y[f] >= -0.015  # Upward velocity decelerates toward zero
-            if reached_85 and velocity_settled:
-                stand_frame = f
+            is_upright = trunk[f] <= upright_trunk_thresh
+
+            # Full stand requires upright trunk extension (not bowed forward in mid-rise)
+            if reached_85 and velocity_settled and is_upright:
+                # Once upright posture is attained, advance to the completion of extension (minimum trunk tilt)
+                look_ahead = min(search_window, f + int(self.fps * 1.0))
+                min_trunk_f = f + int(np.argmin(trunk[f:look_ahead]))
+                stand_frame = min_trunk_f
+                found_upright = True
                 break
+
+        if not found_upright:
+            # Fallback for stooped posture or synthetic tests without trunk un-leaning
+            cand_start = final_rise_frame + self.debounce_frames
+            trunk_sub = trunk[cand_start:search_window]
+            stand_frame = cand_start + int(np.argmin(trunk_sub)) if len(trunk_sub) > 0 else apex_frame
 
         stand_frame = max(stand_frame, final_rise_frame + self.debounce_frames)
 
@@ -283,17 +298,27 @@ class CorridorSegmenter(BaseSegmenter):
         end_frame = n_frames - 1
         stabilized_count = 0
 
+        completion_debounce_frames = max(4, int(self.fps * 0.20))
+
         for f in range(sit_start_frame, n_frames):
-            at_seated_altitude = hip_y[f] >= (stand_y + 0.70 * delta_y)
-            motion_halted = abs(vel_y[f]) < 0.015
+            at_seated_altitude = (hip_y[f] >= (stand_y + 0.70 * delta_y)) or (hip_y[f] >= (base_y - 0.15 * h_base))
+            motion_halted = abs(vel_y[f]) <= 0.030
 
             if at_seated_altitude and motion_halted:
                 stabilized_count += 1
-                if stabilized_count >= self.completion_debounce:
-                    end_frame = f - self.completion_debounce + 1
+                if stabilized_count >= completion_debounce_frames:
+                    end_frame = f - completion_debounce_frames + 1
                     break
             else:
                 stabilized_count = 0
+
+        # If participant reached seated altitude and remained seated until video end,
+        # anchor trial completion to the moment seated contact/stabilization occurred
+        if end_frame >= n_frames - 2:
+            for f in range(sit_start_frame, n_frames):
+                if hip_y[f] >= (base_y - 0.10 * h_base) and abs(vel_y[f]) <= 0.030:
+                    end_frame = f
+                    break
 
         end_frame = min(n_frames - 1, max(end_frame, sit_start_frame + 1))
 

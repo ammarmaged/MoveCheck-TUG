@@ -59,12 +59,21 @@ class LateralSegmenter(BaseSegmenter):
             landmarks_seq[:, LandmarkIndex.LEFT_HIP, 0]
             + landmarks_seq[:, LandmarkIndex.RIGHT_HIP, 0]
         ) / 2.0
+        shoulder_delta_x = (
+            landmarks_seq[:, LandmarkIndex.LEFT_SHOULDER, 0]
+            - landmarks_seq[:, LandmarkIndex.RIGHT_SHOULDER, 0]
+        )
         trunk_angles = np.array([compute_trunk_angle(lm) for lm in landmarks_seq])
 
         # 2. Zero-lag low-pass filtering (1.2 Hz cutoff)
         hip_y = butterworth_lowpass_filter(mid_hip_y, cutoff_hz=1.2, fs=self.fps)
         hip_x = butterworth_lowpass_filter(mid_hip_x, cutoff_hz=1.2, fs=self.fps)
         trunk = butterworth_lowpass_filter(trunk_angles, cutoff_hz=1.2, fs=self.fps)
+        delta_x = butterworth_lowpass_filter(shoulder_delta_x, cutoff_hz=1.0, fs=self.fps)
+
+        initial_facing_sign = np.sign(np.nanmedian(delta_x[:30]))
+        if initial_facing_sign == 0:
+            initial_facing_sign = 1.0
 
         # Baselines from State 0 resting window
         l_torso = self.profile.baseline_torso_length
@@ -142,25 +151,50 @@ class LateralSegmenter(BaseSegmenter):
         # TUG trial and Sit-to-Stand begin on the initial movement attempt to stand
         start_frame = first_attempt_frame if first_attempt_frame is not None else final_rise_frame
 
-        # Stand completion:
-        # Locate vertical lift apex (lowest Y in image coordinates) starting from the true rise
-        search_window = min(n_frames, final_rise_frame + int(self.fps * 2.5))
-        apex_frame = final_rise_frame + int(np.argmin(hip_y[final_rise_frame:search_window]))
-        stand_y = float(hip_y[apex_frame])
-        delta_y = max(base_y - stand_y, 0.04)
+        # -------------------------------------------------------------
+        # Stand Completion (Biomechanically Grounded First Local Extension)
+        # In clinical kinematics (Kerr et al., 1997; Roebroeck et al., 1994; Beyea et al., 2017),
+        # Sit-to-Stand extension concludes at the first local vertical peak where:
+        #   1. Pelvis achieves significant vertical lift (>= 0.035 or >= 0.20 * l_torso)
+        #   2. Upward vertical velocity zero-crossing (Vy >= -0.015, upward ascent terminates)
+        #   3. Trunk returns to upright posture (trunk <= base_trunk + tolerance)
+        # This replaces global argmin over multi-second windows, avoiding perspective distortion
+        # artifacts during outbound walking while correctly accommodating deep trunk flexion.
+        # -------------------------------------------------------------
+        upright_trunk_thresh = base_trunk + max(2.5 * min(self.profile.trunk_angle_mad, 2.0), 15.0)
+        min_lift_req = max(0.035, 0.20 * l_torso)
+        stand_frame = None
 
-        # Thesis specification: Pelvis reaches >= 85% standing height & velocity zero-crossing (Vy -> 0)
-        stand_85_y = base_y - 0.85 * delta_y
-        stand_frame = apex_frame
+        # Search for first local extension within a physiological window (up to 4.5s post-rise)
+        max_stand_search = min(n_frames, final_rise_frame + int(self.fps * 4.5))
+        for f in range(final_rise_frame + self.debounce_frames, max_stand_search):
+            lift_from_base = base_y - hip_y[f]
+            velocity_settled = vel_y[f] >= -0.015  # Upward velocity zero-crossing (decelerated to zero/positive)
+            is_upright = trunk[f] <= upright_trunk_thresh
 
-        for f in range(final_rise_frame + self.debounce_frames, apex_frame + 1):
-            reached_85 = hip_y[f] <= stand_85_y
-            velocity_settled = vel_y[f] >= -0.015  # Upward velocity decelerates toward zero
-            if reached_85 and velocity_settled:
-                stand_frame = f
+            if lift_from_base >= min_lift_req and velocity_settled and is_upright:
+                # Capture the peak of extension (minimum trunk tilt / local maximum lift)
+                look_ahead = min(max_stand_search, f + int(self.fps * 0.75))
+                min_trunk_f = f + int(np.argmin(trunk[f:look_ahead]))
+                stand_frame = min_trunk_f
                 break
 
+        if stand_frame is None:
+            # Fallback for severe kyphosis / stooped posture where trunk never fully un-leans
+            for f in range(final_rise_frame + self.debounce_frames, max_stand_search):
+                lift_from_base = base_y - hip_y[f]
+                velocity_settled = vel_y[f] >= -0.015
+                if lift_from_base >= min_lift_req and velocity_settled:
+                    look_ahead = min(max_stand_search, f + int(self.fps * 0.75))
+                    stand_frame = f + int(np.argmin(trunk[f:look_ahead]))
+                    break
+
+        if stand_frame is None:
+            stand_frame = final_rise_frame + self.debounce_frames
+
         stand_frame = max(stand_frame, final_rise_frame + self.debounce_frames)
+        stand_y = float(hip_y[stand_frame])
+        delta_y = max(base_y - stand_y, 0.04)
 
         # -------------------------------------------------------------
         # STATE 2: Walk-Out & STATE 3: Dynamic 180° Turn
@@ -185,20 +219,20 @@ class LateralSegmenter(BaseSegmenter):
         turn_half_win = max(int(0.5 * self.fps), 15)
 
         # Turn Start: where forward translation decelerates into turnaround cone
-        turn_start = max(stand_frame + self.debounce_frames, turn_apex - turn_half_win)
+        turn_start = max(stand_frame + self.debounce_frames, turn_apex - int(2.5 * self.fps))
         for f in range(turn_apex - 2, stand_frame + self.debounce_frames, -1):
             if signed_vx[f] >= decel_thresh:
-                turn_start = f
+                turn_start = f + 1
                 break
-        turn_start = max(stand_frame + self.debounce_frames, min(turn_start, turn_apex - turn_half_win))
+        turn_start = max(stand_frame + self.debounce_frames, min(turn_apex - 1, turn_start))
 
         # Turn End: where translation reverses direction back toward chair
-        turn_end = min(n_frames - 1, turn_apex + turn_half_win)
+        turn_end = min(n_frames - 1, turn_apex + int(2.5 * self.fps))
         for f in range(turn_apex + 2, min(n_frames - 1, turn_apex + int(2.5 * self.fps))):
             if signed_vx[f] <= -decel_thresh:
                 turn_end = f
                 break
-        turn_end = min(n_frames - 1, max(turn_end, turn_apex + turn_half_win))
+        turn_end = min(n_frames - 1, max(turn_apex + 1, turn_end))
 
         # Excursion distance between chair base and turnaround cone
         cone_x = float(hip_x[turn_apex])
@@ -231,18 +265,50 @@ class LateralSegmenter(BaseSegmenter):
 
         # -------------------------------------------------------------
         # STATE 4: Walk-Back -> STATE 5: Stand-to-Sit Transition
+        # Thesis: Arrival at chair base (inbound vx -> 0), turnaround pivot, or early trunk flexion/descent
         # -------------------------------------------------------------
         sit_start_frame = None
+        consecutive_sit_triggers = 0
+        return_walk_dir = np.sign(base_x - cone_x)
+        if return_walk_dir == 0:
+            return_walk_dir = -walk_dir
 
-        for f in range(turn_end, n_frames):
+        stand_x = float(hip_x[stand_frame])
+        chair_min_x = min(base_x, stand_x)
+        chair_max_x = max(base_x, stand_x)
+
+        for f in range(turn_end + self.debounce_frames, n_frames - 2):
+            # Compute distance outside the chair arrival envelope
+            if return_walk_dir > 0:
+                dist_outside_chair = max(0.0, chair_min_x - hip_x[f])
+            else:
+                dist_outside_chair = max(0.0, hip_x[f] - chair_max_x)
+
             dist_to_base = abs(hip_x[f] - base_x)
-            in_chair_zone = dist_to_base <= max(0.25 * total_travel_distance, 0.40 * l_torso)
-            descent_started = hip_y[f] >= (stand_y + 0.20 * delta_y)
-            trunk_flexing = trunk[f] >= (base_trunk + 10.0)
+            in_chair_zone = (dist_outside_chair <= max(0.20 * total_travel_distance, 0.40 * l_torso)) or (
+                dist_to_base <= max(0.25 * total_travel_distance, 0.40 * l_torso)
+            )
+            at_chair_base = (dist_outside_chair <= max(0.08 * total_travel_distance, 0.30 * l_torso)) or (
+                dist_to_base <= max(0.12 * total_travel_distance, 0.35 * l_torso)
+            )
 
-            if in_chair_zone and (descent_started or trunk_flexing):
-                sit_start_frame = f
-                break
+            # Inbound translation velocity directed toward chair base
+            inbound_vx = vel_x[f] * return_walk_dir
+            inbound_halted = inbound_vx <= 0.025
+
+            # Turnaround pivot in front of chair
+            is_turning_around = bool(at_chair_base and inbound_halted)
+            is_facing_seat = bool(at_chair_base and (np.sign(delta_x[f]) == initial_facing_sign) and (abs(delta_x[f]) > 0.02))
+            is_trunk_flexing = bool(trunk[f] >= (base_trunk + max(2.5 * min(self.profile.trunk_angle_mad, 2.0), 5.0)))
+            is_descending = bool((hip_y[f] >= stand_y + 0.15 * delta_y) and (vel_y[f] > 0.010))
+
+            if in_chair_zone and (is_turning_around or is_facing_seat or is_trunk_flexing or is_descending):
+                consecutive_sit_triggers += 1
+                if consecutive_sit_triggers >= self.debounce_frames:
+                    sit_start_frame = f - self.debounce_frames + 1
+                    break
+            else:
+                consecutive_sit_triggers = 0
 
         if sit_start_frame is None:
             sit_start_frame = max(turn_end + 1, n_frames - int(2.0 * self.fps))
@@ -250,22 +316,35 @@ class LateralSegmenter(BaseSegmenter):
         sit_start_frame = min(n_frames - 2, max(turn_end + 1, sit_start_frame))
 
         # -------------------------------------------------------------
-        # STATE 5: Stand-to-Sit Completion (15-Frame Debounce)
+        # STATE 5: Stand-to-Sit Completion
+        # In clinical kinematics (Weiss et al., 2013; Salarian et al., 2010),
+        # trial concludes when pelvis returns to seated baseline altitude and descent halts.
+        # A 6-frame debounce (~0.20s) with physiological velocity threshold (|Vy| <= 0.030)
+        # accounts for monocular landmark tracking noise floor while confirming seated rest.
         # -------------------------------------------------------------
         end_frame = n_frames - 1
         stabilized_count = 0
+        completion_debounce_frames = max(4, int(self.fps * 0.20))
 
         for f in range(sit_start_frame, n_frames):
-            near_seated_height = hip_y[f] >= (stand_y + 0.70 * delta_y)
-            motion_halted = abs(vel_y[f]) < 0.015
+            near_seated_height = (hip_y[f] >= (stand_y + 0.70 * delta_y)) or (hip_y[f] >= (base_y - 0.15 * l_torso))
+            motion_halted = abs(vel_y[f]) <= 0.030
 
             if near_seated_height and motion_halted:
                 stabilized_count += 1
-                if stabilized_count >= self.completion_debounce:
-                    end_frame = f - self.completion_debounce + 1
+                if stabilized_count >= completion_debounce_frames:
+                    end_frame = f - completion_debounce_frames + 1
                     break
             else:
                 stabilized_count = 0
+
+        # If participant reached seated altitude and remained seated until video end,
+        # anchor trial completion to the moment seated contact/stabilization occurred
+        if end_frame >= n_frames - 2:
+            for f in range(sit_start_frame, n_frames):
+                if hip_y[f] >= (base_y - 0.10 * l_torso) and abs(vel_y[f]) <= 0.030:
+                    end_frame = f
+                    break
 
         end_frame = min(n_frames - 1, max(end_frame, sit_start_frame + 1))
 

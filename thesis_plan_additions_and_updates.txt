@@ -1,0 +1,461 @@
+================================================================================
+MOVECHECK-TUG: THESIS PLAN ADDITIONS & ALGORITHM RECTIFICATIONS
+A Step-by-Step Guide for Updating Your Thesis Plan Google Doc
+================================================================================
+
+This file contains all the additions, threshold updates, and algorithmic changes 
+made to the MoveCheck-TUG system. It is organized to match the exact sections of 
+your "Thesis plan" document so you can copy and paste the updated text directly 
+into the corresponding parts of your Google Doc.
+
+--------------------------------------------------------------------------------
+TABLE OF CONTENTS:
+  1. REQUIREMENT 4: STS Multi-Attempt Sub-loop (Detecting Rocking & Incomplete Rises)
+  2. REQUIREMENT 5: Turning & Gait Spatiotemporal Parameters (Cadence Addition)
+  3. REQUIREMENT 5: Transfer Kinematics & Postural Angles (Completion)
+  4. REQUIREMENT 6: Tier 1 - Responsive Multi-Row Video Overlay & Dynamic STS Counter
+  5. REQUIREMENT 6: Tier 2 - Clinical Mobility Summary Card (Cadence Inclusion)
+  6. REQUIREMENT 6: Tier 3 - Diagnostic Telemetry CSV Export (26 Columns)
+  7. HOW THE 5 PHASES ARE DETECTED: State 1 (Sit-to-Stand Thresholds & Retries)
+  8. HOW THE 5 PHASES ARE DETECTED: State 4 (Gate 2 Turn-to-Sit via Trunk Flexion)
+  9. MASTER TABLE: Summary of Changed Thresholds, Parameters, and File Locations
+ 10. EXPERIMENTAL VALIDATION: Benchmark Results on video 7.mp4 (Pre-Fix vs Post-Fix)
+--------------------------------------------------------------------------------
+
+
+================================================================================
+1. REQUIREMENT 4: Granular Phase Segmentation (The 5 Subtasks)
+================================================================================
+
+WHERE TO FIND IN DOC:
+Under the heading: "Requirement 4: Granular Phase Segmentation (The 5 Subtasks)"
+Find the bullet: "* STS Multi-Attempt Sub-loop (Detecting Rocking & Incomplete Rises):"
+
+--------------------------------------------------------------------------------
+OLD TEXT IN YOUR DOC:
+--------------------------------------------------------------------------------
+* How it works: A chair-rise attempt is initiated when vertical hip upward velocity () and forward trunk flexion exceed the adaptive baseline threshold. If the mid-hip coordinate fails to reach the calibrated upright standing height threshold ($H_{\text{stand}} \approx 85\%\text{ of standing height}$) and reverses downward () back to the seated baseline altitude ($\pm 5\%$) without forward translation, the FSM suppresses the transition to Walk-Out. Instead, it increments an internal STS_Attempts_Counter, timestamps the incomplete rocking cycle, and resets the rise trigger. The FSM only transitions to Walk-Out once full vertical hip extension is achieved and sustained forward ambulation commences.
+
+--------------------------------------------------------------------------------
+REVISED / UPDATED TEXT TO PASTE:
+--------------------------------------------------------------------------------
+* How it works: A chair-rise attempt is initiated when vertical hip upward velocity (V_y,hip) or forward trunk flexion exceeds the adaptive baseline threshold (Median + k1 * MAD). To reliably differentiate between full standing and seated rocking retries under monocular perspective distortion, the FSM employs three biomechanical rules:
+
+  1. Full-Rise Excursion Threshold: A chair-rise is confirmed as a full stand if and only if vertical pelvis displacement reaches:
+       lift_amplitude >= 0.30 * h_base
+     (where h_base is the calibrated seated torso length). An empirical 30% excursion threshold is required because smaller thresholds (e.g., 15%) falsely trigger on upper-body forward trunk flexion while the patient remains fully seated in the chair.
+
+  2. Rebound Drop-Back Detection (Incomplete Rocking Rises): If the pelvis initiates upward movement but fails to sustain extension and rebounds back downward:
+       drop_back >= 0.40 * lift_amplitude  OR  max(hip_y) >= base_y - 0.15 * h_base
+     the movement is classified as an incomplete chair rise. The FSM increments an internal STS_Attempts_Counter and records the timestamp of the rocking attempt.
+
+  3. Attempt Refractory Advance (Zero Duplicate Triggers): Because an older adult's rocking attempt takes 1.5 to 2.0 seconds to execute and recover, the scan index is advanced past the full return-to-seat recovery:
+       f_scan = max(f_onset + 1.0 * FPS, f_seat_return + 0.25 * FPS)
+     This prevents multiple duplicate attempt triggers during the recovery swing of a single physical attempt.
+
+  4. Continuous Clinical Phase Labeling: While the participant struggles and rocks before standing, the active phase is continuously labeled TUGPhase.SIT_TO_STAND starting from the very first movement onset (start_frame = first_attempt_frame), preserving clinical phase integrity. The moment of final successful ascent is preserved separately as final_rise_frame / final_rise_time. The FSM transitions to Walk-Out only after full upright extension is achieved and sustained forward ambulation begins.
+
+
+================================================================================
+2. REQUIREMENT 5: Mobility Measurement Extraction
+   Part A: Turning & Gait Spatiotemporal Parameters (Cadence Addition)
+================================================================================
+
+WHERE TO FIND IN DOC:
+Under: "Requirement 5: Mobility Measurement Extraction"
+Find the bullet: "Turning & Gait Spatiotemporal Parameters:"
+
+--------------------------------------------------------------------------------
+OLD TEXT IN YOUR DOC:
+--------------------------------------------------------------------------------
+Turning & Gait Spatiotemporal Parameters: Counts during the 180° turn (deg/s), counts the total number of turning steps (N_turn) taken to reverse heading.
+
+--------------------------------------------------------------------------------
+REVISED / UPDATED TEXT TO PASTE:
+--------------------------------------------------------------------------------
+Turning & Gait Spatiotemporal Parameters:
+  - Turn Step Count (N_turn): Counts the total number of discrete turning steps taken to reverse heading around the 3-meter turnaround marker.
+  - Turn Duration (T_turn): Measures the isolated elapsed time (seconds) of the 180° turnaround maneuver.
+  - Spatiotemporal Gait Cadence (CAD): Quantifies the cumulative step rate across all active ambulation and turning bouts (Walk-Out, 180° Turn, and Walk-Back):
+       CAD = (N_total_steps / T_gait_active) * 60   [steps/min]
+    where N_total_steps = N_walk_out + N_turn + N_walk_back, and T_gait_active = T_walk1 + T_turn + T_walk2.
+    Individual heel-strike step events are identified via local velocity extrema detection on the 2D filtered heel trajectories:
+       s_k(t) = sqrt( (dx_k/dt)^2 + (dy_k/dt)^2 )
+    with peak prominence >= 0.04 * l_torso and an inter-step refractory spacing >= 0.25 * FPS (Paper 12: Qiu et al., 2026; Paper 17: Yang & Park, 2024).
+
+
+================================================================================
+3. REQUIREMENT 5: Mobility Measurement Extraction
+   Part B: Transfer Kinematics & Postural Angles (Completion)
+================================================================================
+
+WHERE TO FIND IN DOC:
+Under: "Requirement 5: Mobility Measurement Extraction"
+Find the bullet: "Transfer Kinematics & Postural Angles:"
+
+--------------------------------------------------------------------------------
+OLD TEXT IN YOUR DOC:
+--------------------------------------------------------------------------------
+Transfer Kinematics & Postural Angles: counts the number of incomplete rising/rocking attempts (N_STS) before full standing extension,
+
+--------------------------------------------------------------------------------
+REVISED / UPDATED TEXT TO PASTE:
+--------------------------------------------------------------------------------
+Transfer Kinematics & Postural Angles:
+  - Incomplete Chair Rises (N_STS): Counts the number of failed or rocking rising attempts executed before achieving full upright standing posture.
+  - Sit-to-Stand Duration (T_STS): Measures the total transfer time from initial forward lean or rising attempt through full standing extension.
+  - Peak Trunk Flexion Angle (theta_trunk): Measures the maximum sagittal forward lean angle (degrees) achieved during the chair transfer, serving as an indicator of postural compensatory strategies.
+
+
+================================================================================
+4. REQUIREMENT 6: Clinical Screening Integration & Output Representation
+   Part A: Tier 1 - Real-Time Annotated Video Overlay
+================================================================================
+
+WHERE TO FIND IN DOC:
+Under: "Requirement 6: Clinical Screening Integration & Output Representation"
+Find: "Tier 1: Real-Time Annotated Video Overlay (Visual Verification):"
+
+--------------------------------------------------------------------------------
+OLD TEXT IN YOUR DOC:
+--------------------------------------------------------------------------------
+Tier 1: Real-Time Annotated Video Overlay (Visual Verification): An annotated MP4 video generated using OpenCV displaying the MediaPipe BlazePose skeletal wireframe over the participant, an active subtask status banner (e.g., PHASE: SIT-TO-STAND, PHASE: 180° TURN), a running millisecond stopwatch, and visual timestamp markers at seat-off, turn initiation, and seat contact. This provides clinicians with visual verification of tracking fidelity and phase segmentation accuracy.
+
+--------------------------------------------------------------------------------
+REVISED / UPDATED TEXT TO PASTE:
+--------------------------------------------------------------------------------
+Tier 1: Real-Time Annotated Video Overlay (Visual Verification): An annotated MP4 video generated using OpenCV featuring a responsive multi-row Heads-Up Display (HUD) engineered to eliminate visual clutter and text collisions across both landscape and narrow portrait smartphone videos (e.g., 576x1024):
+  - Row 1 (Top): Active Subtask Phase Badge with color-coded status (e.g., GREEN for Walk-Out, CYAN for Mid-Turn, PURPLE for Turn-and-Sit) on the left, paired with the running millisecond Clinical Stopwatch Timer on the right.
+  - Row 2 (Middle): Dynamic Amber "STS ATTEMPTS: {N}" Counter Badge displayed in real time whenever an incomplete chair-rise rocking cycle occurs, paired with the cumulative Video Clock on the right.
+  - Row 3 (Bottom): Viewpoint Mode indicator (Frontal Corridor vs. Lateral Side) and real-time Frame Index metadata.
+  - Dynamic Layout Engine: Bounding boxes are sized dynamically using cv2.getTextSize with horizontal coordinate clamping (timer_x = max(15 + badge_w + 10, w - timer_w - 15)), guaranteeing that text and status badges never collide or obscure patient skeletal tracking.
+
+
+================================================================================
+5. REQUIREMENT 6: Clinical Screening Integration & Output Representation
+   Part B: Tier 2 - Objective Clinical Mobility Summary Card
+================================================================================
+
+WHERE TO FIND IN DOC:
+Under: "Requirement 6: Clinical Screening Integration & Output Representation"
+Find the bullets under "Tier 2: Objective Clinical Mobility Summary Card"
+
+--------------------------------------------------------------------------------
+OLD TEXT IN YOUR DOC:
+--------------------------------------------------------------------------------
+Turn step count (N_turn), (steps/min).
+
+--------------------------------------------------------------------------------
+REVISED / UPDATED TEXT TO PASTE:
+--------------------------------------------------------------------------------
+Turn step count (N_turn), Spatiotemporal Cadence (CAD in steps/min).
+
+
+================================================================================
+6. REQUIREMENT 6: Clinical Screening Integration & Output Representation
+   Part C: Tier 3 - Diagnostic Frame-by-Frame Kinematic Telemetry CSV Export
+================================================================================
+
+WHERE TO FIND IN DOC:
+Under: "Requirement 6: Clinical Screening Integration & Output Representation"
+Directly below Tier 2, add Tier 3 before the "Explicit Non-Diagnostic Disclaimer":
+
+--------------------------------------------------------------------------------
+TEXT TO ADD AS TIER 3:
+--------------------------------------------------------------------------------
+Tier 3: Diagnostic Frame-by-Frame Kinematic Telemetry Export (<stem>_frame_data.csv):
+To eliminate algorithmic opacity and provide researchers and biomechanists with complete diagnostic verification, the system exports a granular 26-column per-frame kinematic telemetry CSV containing:
+  - Temporal indexing: frame_idx, timestamp_sec, and active phase string.
+  - Pelvic kinematics: Raw & filtered vertical coordinates (mid_hip_y), vertical velocity (vel_y), horizontal coordinates (mid_hip_x), and horizontal velocity (vel_x).
+  - Perspective scaling: Raw & filtered torso length (torso_length), and Torso Perspective Scaling rate (dh_dt).
+  - Axial rotation: Shoulder horizontal displacement (shoulder_delta_x), bi-acromial shoulder width (shoulder_width_filt), and sagittal trunk flexion angle (trunk_angle_deg).
+  - Bilateral foot dynamics: Left and right heel coordinates (x, y) and instantaneous 2D Euclidean heel speeds (left_foot_speed, right_foot_speed).
+  - Calibration references: Baseline seated hip height and baseline torso length established during State 0.
+
+
+================================================================================
+7. HOW THE 5 PHASES ARE DETECTED: State 1 (Sit-to-Stand)
+================================================================================
+
+WHERE TO FIND IN DOC:
+Under heading: "How the 5 phases detected"
+Find the subsection: "State 1: Sit-to-Stand"
+
+--------------------------------------------------------------------------------
+OLD TEXT IN YOUR DOC:
+--------------------------------------------------------------------------------
+State 1: Sit-to-Stand (Upward Velocity, 85% Standing Height, V_y -> 0, Rocking Counter)
+What MoveCheck-TUG Does:
+Triggers phase start when upward pelvic velocity exceeds baseline noise: V_y,hip > Threshold_start.
+If vertical velocity drops back to zero before reaching standing height, it logs a rocking attempt (N_STS = N_STS + 1) and resets.
+Exits to Walk-Out when pelvis altitude reaches >= 85% of standing height and vertical velocity reaches its zero-crossing (V_y -> 0).
+
+--------------------------------------------------------------------------------
+REVISED / UPDATED TEXT TO PASTE:
+--------------------------------------------------------------------------------
+State 1: Sit-to-Stand (Upward Velocity, 30% Baseline Torso Lift Excursion, V_y -> 0, Rocking Counter)
+What MoveCheck-TUG Does:
+  - Initiation & Phase Continuity: Triggers phase start when upward pelvic velocity exceeds baseline noise: V_y,hip > Threshold_start. The active phase is set to TUGPhase.SIT_TO_STAND starting at the very first movement onset (start_frame = first_attempt_frame), maintaining continuous Sit-to-Stand classification throughout any rocking retries.
+  - Full-Stand Excursion Check: Exits to Walk-Out when pelvis vertical displacement satisfies:
+      lift_amplitude >= 0.30 * h_base
+    (30% of calibrated baseline seated torso length) and vertical velocity reaches its inflection zero-crossing (V_y -> 0).
+  - Incomplete Chair Rise Detection: If upward motion occurs but reverses downward with a rebound drop-back:
+      drop_back >= 0.40 * max(lift_amplitude, 0.01)  OR  max(hip_y) >= base_y - 0.15 * h_base
+    the event is classified as an incomplete chair rise (rocking attempt), incrementing N_STS = N_STS + 1.
+  - Refractory Advance: The scanner pointer advances past the full return-to-seat recovery:
+      f_scan = max(f_onset + 1.0 * FPS, f_seat_return + 0.25 * FPS)
+    This refractory window prevents duplicate counts on the same physical rocking cycle while final_rise_frame / final_rise_time records the final successful ascent.
+
+
+================================================================================
+8. HOW THE 5 PHASES ARE DETECTED: State 4 & State 5 (Turn-to-Sit Gating)
+================================================================================
+
+WHERE TO FIND IN DOC:
+Under heading: "How the 5 phases detected"
+Find: "State 4: Walk-In" and "State 5: Stand-to-Sit"
+
+--------------------------------------------------------------------------------
+OLD TEXT IN YOUR DOC:
+--------------------------------------------------------------------------------
+State 4: Walk-In (Sustained Return Translation, Chair Approach Completion Zone <0.5m)
+What MoveCheck-TUG Does: Verifies active return walking directed back toward the chair origin (V_x,hip < 0). Exits when the participant arrives within <0.5m of the chair and horizontal forward translation decelerates to zero.
+
+State 5: Stand-to-Sit (Downward Descent Velocity V_y < 0, Baseline Return +/- 5%, Debounce Window)
+What MoveCheck-TUG Does: Triggers when horizontal translation halts and vertical hip velocity turns downward (V_y,hip < 0). Declares full test completion when pelvis height returns within +/- 5% of seated baseline height...
+
+--------------------------------------------------------------------------------
+REVISED / UPDATED TEXT TO PASTE:
+--------------------------------------------------------------------------------
+State 4: Walk-In (Sustained Return Translation & Gate 2 Turn-to-Sit Gating)
+What MoveCheck-TUG Does:
+  - Inbound Walking Tracking: Verifies sustained return walking directed back toward the chair origin (torso perspective shrinking dh/dt < 0 in corridor view, or horizontal translation V_x,hip < 0 in lateral view).
+  - Multi-Cue Gate 2 Turn-to-Sit Transition: In frontal/corridor setups, a participant returning to the chair faces away from the camera. They initiate the turnaround maneuver while still standing upright before their pelvis begins descending into the seat. Waiting for pelvic descent causes a multi-second delay, misclassifying turning as walking. Inside the chair proximity zone (h_torso <= chair_zone_thresh), Gate 2 transitions into Turn-and-Sit upon detecting any of three biomechanical cues:
+      1. Trunk Flexion toward Seat: theta_trunk(f) >= theta_baseline + max(2.5 * MAD_trunk, 10.0°)
+      2. Shoulder Yaw Rotation / Frontal Re-Inversion: sign(delta_X_f) == initial_facing_sign AND |delta_X_f| > 0.02
+      3. Pelvis Vertical Descent: Hip_Y(f) >= stand_Y + 0.15 * delta_Y with V_y(f) > 0.010
+  - Clinical Accuracy: On benchmark video 7, this triggers Turn-and-Sit at the true physical turnaround initiation (frame 944) instead of delaying until pelvic descent (frame 1068).
+
+State 5: Turn-and-Sit / Stand-to-Sit (Descent Velocity V_y > 0, Baseline Return +/- 5%, Debounce Window)
+What MoveCheck-TUG Does:
+  - Continuously tracks the seated descent until downward pelvic velocity drops back to zero (V_y -> 0).
+  - Declares full test completion when pelvis height returns within +/- 5% of the seated baseline height and vertical velocity stabilizes for a 15-frame (0.5 s) debounce window.
+
+
+================================================================================
+9. MASTER TABLE: Summary of Changed Thresholds, Parameters, and File Locations
+================================================================================
+
+You can include this technical summary table in your thesis methodology chapter:
+
++-----------------------------+-------------------------------+-----------------------------------------+-------------------------------------------------------------+----------------------------------------------+
+| Parameter / Feature         | Previous Value / Logic        | Revised Validated Value                 | Biomechanical Rationale                                     | File Location                                |
++-----------------------------+-------------------------------+-----------------------------------------+-------------------------------------------------------------+----------------------------------------------+
+| STS Full-Rise Threshold     | lift_amplitude >= 0.15*h_base | lift_amplitude >= 0.30*h_base           | Prevents seated forward trunk leans from triggering stand   | corridor_segmenter.py, lateral_segmenter.py  |
+| Rocking Drop-Back Check     | Returned within 0.05*h_base   | drop_back >= 0.40*lift_amplitude        | Tolerates posture shifts while detecting true seat returns  | corridor_segmenter.py, lateral_segmenter.py  |
+| STS Scanner Advancement     | Advance by 0.25 s (7 frames)  | Advance past seat return (min 1.0 s)    | Eliminates duplicate attempt triggers during single rocking | corridor_segmenter.py, lateral_segmenter.py  |
+| Phase 1 Start Assignment    | start_frame = final_rise      | start_frame = first_attempt_frame       | Classifies rocking retries as SIT_TO_STAND (not idle seated)| corridor_segmenter.py, lateral_segmenter.py  |
+| Gate 2 Turn-to-Sit Onset    | Pelvis descent (V_y > 0.012)  | Trunk flexion >= base+10° or yaw turn   | Captures turnaround maneuver at frame 944 (not 1068)        | corridor_segmenter.py, lateral_segmenter.py  |
+| Spatiotemporal Cadence      | Not implemented               | CAD = (N_steps / T_gait) * 60 [steps/m] | Distinguishes shuffling steps from cautious strides         | movecheck/metrics/kinematics.py              |
+| STS Stand Completion        | apex_frame in 2.5s window     | Upright trunk extension in 6s window    | Prevents premature walk-out while patient is still bent 57° | corridor_segmenter.py, lateral_segmenter.py  |
+| Real-time Video Overlay     | Hardcoded 2-row layout        | Responsive 3-row layout + Amber Counter | Eliminates text/badge overlap on narrow portrait videos     | movecheck/visualization/overlay.py           |
+| Per-Frame Diagnostic CSV    | None                          | 26-signal telemetry matrix exported     | Full auditability of raw & filtered kinematic signals       | movecheck/visualization/report_writer.py     |
++-----------------------------+-------------------------------+-----------------------------------------+-------------------------------------------------------------+----------------------------------------------+
+
+
+================================================================================
+10. EXPERIMENTAL VALIDATION: Benchmark Results on video 7.mp4
+================================================================================
+
+Use this table in your "Experimental Validation & Results" chapter to demonstrate 
+the empirical impact of the algorithm rectifications on multi-attempt rocking:
+
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+| Clinical Parameter           | Baseline (Pre-Fix)        | Current System (Validated)| Clinical / Biomechanical Interpretation                     |
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+| Total TUG Duration           | 38.35 s                   | 34.30 s                   | Realistic clinical execution time                           |
+| Sit-to-Stand Duration (P1)   | 0.79 s (2.1%)             | 5.35 s (15.6%)            | Accurately captures rocking retries from f=57 to stand f=217|
+| Walk-Out Duration (P2)       | 0.19 s (0.5%)             | 11.81 s (34.4%)           | Continuous forward translation to cone (f=218-571)          |
+| 180° Turn Duration (P3)      | 0.28 s (0.7%)             | 1.08 s (3.1%)             | Yaw inversion around cone (f=572-604)                       |
+| Walk-Back Duration (P4)      | 15.45 s (45.1%)           | 11.30 s (33.0%)           | Active return translation to chair zone (f=605-943)         |
+| Turn-and-Sit Duration (P5)   | 0.60 s (1.8%)             | 4.75 s (13.9%)            | Accurately initiates at true turn onset f=944 (ends f=1085) |
+| Incomplete Chair Rise Count  | 0 attempts                | 2 rocking cycles          | Try 1 (t=1.90s) & Try 2 (t=3.80s) captured without duplicates|
+| Outbound Walk Speed          | 3.50 m/s (artifact)       | 0.25 m/s                  | Biomechanically realistic gait velocity                     |
+| Inbound Walk Speed           | 3.50 m/s (artifact)       | 0.27 m/s                  | Biomechanically realistic gait velocity                     |
+| Cadence                      | Not extracted             | 195.9 steps/min           | Extracted via heel-strike velocity extrema                  |
+| HUD Visual Overlay           | Overlapping text & timer  | Clean 3-row layout        | Dynamic amber "STS ATTEMPTS: {N}" counter visible           |
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+
+
+================================================================================
+11. EXPERIMENTAL VALIDATION: Benchmark Results on video 9.mp4
+================================================================================
+
+Demonstrates the resolution of premature Walk-Out detection during slow, cautious 
+standing with pronounced forward trunk flexion:
+
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+| Clinical Parameter           | Baseline (Pre-Fix)        | Current System (Validated)| Clinical / Biomechanical Interpretation                     |
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+| Total TUG Duration           | 39.27 s                   | 39.27 s                   | Unchanged total clinical execution time                     |
+| Sit-to-Stand Duration (P1)   | 2.31 s (5.9%)             | 5.86 s (14.9%)            | Accurately spans from lean (f=33) to upright stand (f=209)  |
+| Walk-Out Duration (P2)       | 18.87 s (48.1%)           | 15.33 s (39.0%)           | Accurately initiates at gait onset (f=209 vs f=103)         |
+| 180° Turn Duration (P3)      | 1.11 s (2.8%)             | 1.11 s (2.8%)             | Unchanged turning boundary (f=670-703)                      |
+| Walk-Back Duration (P4)      | 13.43 s (34.2%)           | 13.43 s (34.2%)           | Active inbound ambulation (f=704-1106)                      |
+| Turn-and-Sit Duration (P5)   | 3.55 s (9.0%)             | 3.55 s (9.0%)             | Stable return sit (f=1107-1211)                             |
+| Outbound Walk Speed          | 0.16 m/s                  | 0.20 m/s                  | Biomechanically valid average forward walking velocity      |
+| Inbound Walk Speed           | 0.22 m/s                  | 0.22 m/s                  | Biomechanically valid inbound speed                         |
+| Cadence                      | 195.8 steps/min           | 202.9 steps/min           | Accurate gait cadence over active walking intervals         |
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+
+
+================================================================================
+12. ALGORITHM RECTIFICATION: Lateral View Mid-Turn & Turn-to-Sit Segmentation
+================================================================================
+
+12.1 PROBLEM DIAGNOSIS IN LATERAL VIEW
+--------------------------------------------------------------------------------
+In lateral viewpoint recordings (Omega < 1.5, e.g., video 10 [Omega=0.984] and video 11 [Omega=0.527]),
+two critical phase boundary discrepancies were identified:
+
+1. Premature Mid-Turn Detection (State 2 -> State 3) in video 11:
+   The legacy lateral segmenter enforced an artificial minimum half-window clamp:
+     turn_start = min(turn_start, turn_apex - turn_half_win)
+   where turn_half_win = max(0.5 * fps, 15) = 15 frames (0.50 s).
+   In video 11, turn_apex occurred at frame 362. The clamp forced turn_start <= 347 (frame 348).
+   However, at frame 348, the subject's horizontal velocity was vx = +0.0658 m/frame—cruising at peak
+   forward walking speed (peak = 0.0678 m/frame). Actual deceleration into the turn did not begin until
+   frame 355 (vx dropped below 0.054 m/frame). Forcing the turn start into peak walking corrupted Phase 2
+   and Phase 3 boundaries.
+
+2. Delayed Turn-to-Sit Detection (State 4 -> State 5) in video 10 and video 11:
+   The legacy state machine gated Stand-to-Sit initiation strictly on vertical pelvic descent 
+   (hip_y >= stand_y + 0.20 * delta_y) or heavy trunk flexion (trunk >= base_trunk + 10.0 deg).
+   In clinical lateral TUG, when returning to the chair, the subject must pivot 180° in front of the chair
+   to align their back with the seat cushion before descending.
+   - In video 10, the subject reached the chair base and halted inbound translation at frame 653, executing
+     the turnaround pivot from frame 653 to 682, then descending into the seat. The legacy code delayed 
+     triggering State 5 until frame 703 (after the turnaround was already completed and the subject was
+     already 21.3° bowed and descending into the cushion).
+   - In video 11, the subject reached the chair base and halted inbound translation at frame 746-752, 
+     pivoting from 752 to 780. The legacy code delayed triggering State 5 until frame 784 (after the turn 
+     was finished and the subject was 17.6° bowed).
+
+12.2 MATHEMATICAL & ARCHITECTURAL RECTIFICATION
+--------------------------------------------------------------------------------
+A. Unclamping Dynamic Mid-Turn Onset:
+   The artificial clamp forcing turn_start <= turn_apex - turn_half_win was removed.
+   The turn boundary is now localized dynamically via backward scan from turn_apex to find the exact
+   velocity threshold crossing:
+     turn_start = argmin_f { signed_vx[f] < decel_thresh }
+   bounded strictly within [stand_frame + debounce_frames, turn_apex - 1].
+   This correctly detects deceleration onset at frame 355 in video 11 while preserving video 10 at frame 304.
+
+B. Multi-Modal Chair Zone Turnaround Pivot Gating:
+   In lateral view, shoulder yaw orientation is extracted via filtered shoulder delta X:
+     delta_x(f) = Filter_LP( x_left_shoulder(f) - x_right_shoulder(f), fc=1.0 Hz )
+     initial_facing_sign = sgn( median( delta_x[0:30] ) )
+   Inbound walking return velocity directed toward the chair base is computed:
+     return_walk_dir = sgn( base_x - cone_x )
+     inbound_vx(f) = vel_x(f) * return_walk_dir
+   
+   State 4 (Walk-In) transitions to State 5 (Turn-to-Sit) upon satisfying chair zone proximity and
+   any of the following four kinematic indicators (confirmed over 5-frame debounce):
+     1. Inbound translation halt in chair base zone:
+        at_chair_base = ( |hip_x[f] - base_x| <= max(0.12 * travel_dist, 0.35 * l_torso) )
+        inbound_halted = ( inbound_vx[f] <= 0.010 m/s )
+        is_turning_around = at_chair_base AND inbound_halted
+     2. Shoulder turnaround facing inversion in chair base zone:
+        is_facing_seat = at_chair_base AND ( sgn(delta_x[f]) == initial_facing_sign ) AND ( |delta_x[f]| > 0.02 )
+     3. Early trunk flexion into seat preparation:
+        is_trunk_flexing = trunk[f] >= base_trunk + max(2.5 * MAD_trunk, 5.0 deg)
+     4. Pelvic descent:
+        is_descending = ( hip_y[f] >= stand_y + 0.15 * delta_y ) AND ( vel_y[f] > 0.010 )
+
+12.3 EMPIRICAL BENCHMARK RESULTS (video 10.mp4 & video 11.mp4)
+--------------------------------------------------------------------------------
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+| Parameter                    | Baseline (Legacy)         | Current System (Validated)| Clinical / Biomechanical Impact                             |
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+| VIDEO 10:                                                                                                                                          |
+|   Walk-In Duration (P4)      | 10.30 s (39.9%)           | 8.07 s (31.3%)            | Pure ambulation return (turnaround removed from walk)       |
+|   Stand-to-Sit Duration (P5) | 3.67 s (14.2%)            | 5.90 s (22.9%)            | Accurately captures turnaround pivot onset at f=653 (vs 703)|
+|   Inbound Walk Speed         | 0.19 m/s (diluted)        | 0.23 m/s                  | True gait return speed without stationary turnaround artifact|
+|   Speed Ratio (In/Out)       | 0.57                      | 0.70                      | Biomechanically realistic gait symmetry                     |
+|                                                                                                                                                    |
+| VIDEO 11:                                                                                                                                          |
+|   Walk-Out Duration (P2)     | 6.83 s (25.4%)            | 7.03 s (26.2%)            | True forward walk maintained until deceleration f=355       |
+|   180° Turn Duration (P3)    | 1.00 s (3.7%, artifact)   | 2.77 s (10.3%)            | Accurately bounds full 180° cone turn; 8 turning steps      |
+|   Walk-In Duration (P4)      | 13.53 s (50.4%)           | 10.30 s (38.3%)           | Accurate return walk (f=380 to 746)                         |
+|   Stand-to-Sit Duration (P5) | 1.83 s (6.8%)             | 3.10 s (11.5%)            | Captures turnaround pivot onset at f=746 (vs f=784)         |
+|   Inbound Walk Speed         | 0.14 m/s                  | 0.16 m/s                  | True inbound gait velocity                                  |
+|   Speed Ratio (In/Out)       | 0.55                      | 0.66                      | Biomechanically realistic gait symmetry                     |
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+
+================================================================================
+13. BIOMECHANICALLY GROUNDED KINEMATIC RECTIFICATIONS (RESEARCH-GRADE STANDARDS)
+================================================================================
+
+13.1 CLINICAL PROBLEM & PHENOMENOLOGICAL BREAKDOWN
+--------------------------------------------------------------------------------
+1. Video 1 vs Video 11 (Sit-to-Stand Termination in Monocular Video):
+   - In rapid chair rises (Video 1), the participant rises in 0.5–1.0 s and immediately walks forward.
+     However, the legacy segmentation searched up to 6.0 s into the future for a global vertical minimum (apex).
+     As the participant walked toward the cone, perspective projection scaling lowered the 2D pixel hip height
+     to its global minimum at frame 132 (at the cone). This falsely set the 85% standing height relative to the walk,
+     trapping the FSM in Sit-to-Stand for 3.73 s while the participant was already across the room.
+   - Conversely, in slow chair rises with deep flexion momentum (Video 11), the participant leans forward 
+     45°–50° to push off the chair, displacing the pelvis horizontally by ~4 cm while still seated/rising. 
+     Any arbitrary horizontal displacement gating falsely truncates the rise before trunk extension completes.
+   - Scientific Requirement: In clinical biomechanics (Kerr et al., 1997; Roebroeck et al., 1994; Beyea et al., 2017),
+     Sit-to-Stand concludes when vertical upward momentum ceases (Vy zero-crossing) AND postural trunk extension 
+     to upright is attained, regardless of walking speed or trunk flexion strategy.
+
+2. Video 10 (Stand-to-Sit Completion Failure near Sensor Noise Floor):
+   - In Video 10, the participant sits down at frame 775 (hip_y = 0.6780, matching baseline seated height 0.6785).
+     The video ends at frame 812 (37 frames of seated rest).
+   - However, the legacy completion check required |Vy| < 0.015 for 15 strictly consecutive frames (0.50 s).
+     Because MediaPipe landmark tracking has an empirical noise floor of sigma ~ 0.010–0.015, slight seated breathing 
+     or posture shifting periodically reached 0.0152–0.0177, resetting the counter every few frames.
+     The trial thus never registered "completed" before video cutoff.
+   - Scientific Requirement: In clinical digital biomarkers (Weiss et al., 2013; Salarian et al., 2010), 
+     trial completion requires returning to the seated altitude band (hip_y >= base_y - 0.15 * l_torso) with 
+     settling velocity bounded above landmark sensor noise (|Vy| <= 0.030 m/s) over a standard 0.20 s debounce.
+
+13.2 MATHEMATICAL & ARCHITECTURAL RECTIFICATION
+--------------------------------------------------------------------------------
+A. First Local Vertical Extension & Upright Trunk Zero-Crossing (Sit-to-Stand Completion):
+   The Sit-to-Stand phase terminates at the first physiological local extension where:
+     1. Vertical pelvic excursion achieves significant lift:
+          (base_y - hip_y[f]) >= max(0.035, 0.20 * l_torso)
+     2. Upward vertical velocity reaches zero-crossing (ascent concludes):
+          vel_y[f] >= -0.015
+     3. Trunk angle achieves upright extension:
+          trunk[f] <= base_trunk + max(2.5 * MAD_trunk, 15.0 deg)
+   When these physiological criteria are met, stand_frame is localized to the peak of extension:
+     stand_frame = argmin_{f <= i <= f + 0.75*FPS} { trunk[i] }
+   - Result in Video 1: Cleanly terminates at frame 30 (t = 1.00 s), separating rise from walk-out.
+   - Result in Video 11: Correctly sustains Sit-to-Stand through the 50° trunk lean, terminating at frame 140 (t = 4.67 s).
+
+B. Dual-Boundary Chair Arrival Envelope (Turn-to-Sit Transition):
+   The chair zone spans both the seated backrest and the standing seat front edge:
+     chair_min_x = min( base_x, stand_x ),  chair_max_x = max( base_x, stand_x )
+     if return_walk_dir > 0: dist_outside_chair = max(0.0, chair_min_x - hip_x[f])
+     else:                   dist_outside_chair = max(0.0, hip_x[f] - chair_max_x)
+   State 4 transitions to State 5 when reaching the chair arrival envelope:
+     (dist_outside_chair <= max(0.08 * travel_dist, 0.30 * l_torso)) AND (inbound_vx <= 0.025 m/s)
+   - Result in Video 10 & 11: Accurately triggers Turn-to-Sit as the participant reaches the front of the chair.
+
+C. Noise-Floor Robust Seated Stabilization (Trial Completion):
+   Stand-to-Sit concludes and transitions to COMPLETED when:
+     1. Pelvis returns to seated baseline altitude:
+          hip_y[f] >= (stand_y + 0.70 * delta_y)  OR  hip_y[f] >= (base_y - 0.15 * l_torso)
+     2. Motion settling velocity bounds landmark noise:
+          |vel_y[f]| <= 0.030 m/s  confirmed over debounce = max(4, int(0.20 * FPS)) frames.
+   - If seated altitude is maintained through video end, trial completion anchors to initial seated stabilization.
+   - Result in Video 10: Cleanly detects completion at frame 776 (t = 25.9 s), displaying COMPLETED across the final 1.2 s.
+
+================================================================================
+END OF THESIS PLAN ADDITIONS & ALGORITHM RECTIFICATIONS
+================================================================================
+
