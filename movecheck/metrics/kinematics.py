@@ -228,11 +228,11 @@ class KinematicsExtractor:
         landmarks_seq: np.ndarray,
         sf: int,
         ef: int,
-        min_step_dist_sec: float = 0.20,
-        prominence: float = 0.005,
+        min_step_dist_sec: float = 0.35,
+        prominence: float = 0.010,
     ) -> int:
-        """Counts foot step peaks in frame range [sf, ef] using foot speed signals."""
-        if ef <= sf + 2:
+        """Counts foot step peaks in frame range [sf, ef] using smoothed foot speed signals."""
+        if ef <= sf + 4:
             return 0
 
         left_heel = landmarks_seq[sf:ef, LandmarkIndex.LEFT_HEEL, :2]
@@ -240,14 +240,19 @@ class KinematicsExtractor:
         left_toe = landmarks_seq[sf:ef, LandmarkIndex.LEFT_FOOT_INDEX, :2]
         right_toe = landmarks_seq[sf:ef, LandmarkIndex.RIGHT_FOOT_INDEX, :2]
 
-        left_foot_speed = np.linalg.norm(np.gradient(left_heel, axis=0), axis=1) + np.linalg.norm(
+        l_speed = np.linalg.norm(np.gradient(left_heel, axis=0), axis=1) + np.linalg.norm(
             np.gradient(left_toe, axis=0), axis=1
         )
-        right_foot_speed = np.linalg.norm(np.gradient(right_heel, axis=0), axis=1) + np.linalg.norm(
+        r_speed = np.linalg.norm(np.gradient(right_heel, axis=0), axis=1) + np.linalg.norm(
             np.gradient(right_toe, axis=0), axis=1
         )
 
-        min_step_dist = max(int(min_step_dist_sec * self.fps), 3)  # At least 200 ms between steps of same foot
+        # Smooth high-frequency MediaPipe landmark tracking flutter using a 5-frame moving average
+        kernel = np.ones(5) / 5.0
+        left_foot_speed = np.convolve(l_speed, kernel, mode="same")
+        right_foot_speed = np.convolve(r_speed, kernel, mode="same")
+
+        min_step_dist = max(int(min_step_dist_sec * self.fps), 4)  # Biological stride refractory period (>= 350 ms)
         l_peaks, _ = signal.find_peaks(left_foot_speed, distance=min_step_dist, prominence=prominence)
         r_peaks, _ = signal.find_peaks(right_foot_speed, distance=min_step_dist, prominence=prominence)
 

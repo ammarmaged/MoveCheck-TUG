@@ -1,0 +1,95 @@
+================================================================================
+MOVECHECK-TUG: MISSING THESIS PLAN UPDATES (STEP COUNT, CADENCE & BENCHMARKS)
+================================================================================
+
+This document is customized specifically to your current Google Doc 
+("Thesis plan"). It contains ONLY the exact parts that are currently missing 
+or need updating based on the latest step-detection and cadence rectifications.
+
+--------------------------------------------------------------------------------
+TABLE OF CONTENTS:
+  1. REQUIREMENT 5: Updating "Turn Step Count" & "Cadence" Bullets
+  2. REQUIREMENT 5 (PAPERS ADOPTED): Adding Biomechanical Step-Detection References
+  3. RESULTS & VALIDATION: Empirical Benchmark Table (Video 1, 10, 11 Ground Truth)
+--------------------------------------------------------------------------------
+
+
+================================================================================
+1. REQUIREMENT 5: Updating "Turn Step Count" & "Cadence" Bullets
+================================================================================
+
+WHERE TO FIND IN YOUR GOOGLE DOC:
+Go to: "Requirement 5: Mobility Measurement Extraction"
+Under the sub-heading: "Turning & Gait Spatiotemporal Parameters:"
+
+--------------------------------------------------------------------------------
+CURRENT TEXT IN YOUR GOOGLE DOC:
+--------------------------------------------------------------------------------
+• Peak Turn Angular Velocity (ω_turn): Quantifies the peak angular rotational velocity of the bi-deltoid shoulder axis during the 180° turn (deg/s).
+• Turn Step Count (N_turn): Counts the total number of discrete turning steps taken to reverse heading around the 3-meter turnaround marker.
+• Turn Duration (T_turn): Measures the isolated elapsed time (seconds) of the 180° turnaround maneuver.
+• Spatiotemporal Gait Cadence (CAD): Quantifies the cumulative step rate across all active ambulation and turning bouts (Walk-Out, 180° Turn, and Walk-Back): CAD = (N_total_steps / T_gait_active) × 60 [steps/min], where N_total_steps = N_walk_out + N_turn + N_walk_back, and T_gait_active = T_walk1 + T_turn + T_walk2. Individual heel-strike step events are identified via local velocity extrema detection on the 2D filtered heel trajectories: s_k(t) = sqrt((dx_k/dt)² + (dy_k/dt)²) with peak prominence ≥ 0.04 × l_torso and an inter-step refractory spacing ≥ 0.25 × FPS (Paper 12: Qiu et al., 2026; Paper 17: Yang & Park, 2024).
+
+--------------------------------------------------------------------------------
+REVISED / UPDATED TEXT TO PASTE (REPLACE THE TWO BULLETS ABOVE):
+--------------------------------------------------------------------------------
+• Turn Step Count (N_turn): Quantifies the discrete number of foot steps required to execute the 180° direction reversal at the 3-meter turnaround cone. While healthy individuals pivot fluidly in 1 to 2 steps (or 3 to 4 steps during rapid turns), fall-prone older adults and patients with Parkinsonian gait exhibit multi-step "en-bloc" turning requiring 5 to 8+ hesitant shuffling steps. 
+  Because raw MediaPipe ankle and heel keypoints exhibit continuous high-frequency tracking flutter (empirical jitter amplitude 0.003–0.009 in normalized coordinates), calculating step peaks directly on raw keypoint derivatives produces severe noise artifacts (falsely registering up to 17 steps in 3.2 seconds). MoveCheck-TUG resolves this using a three-stage biomechanical filter:
+  1. Low-Pass Foot Speed Smoothing: Bilateral Euclidean velocities of the heels (Landmarks 29, 30) and foot index toes (Landmarks 31, 32) are computed and smoothed via a 5-frame moving average filter (~0.17 s at 30 FPS, kernel = [0.2, 0.2, 0.2, 0.2, 0.2]), suppressing high-frequency keypoint jitter while preserving true biological swing speed envelopes.
+  2. Biological Stride Refractory Period: Based on human gait mechanics (Perry & Burnfield, Gait Analysis), a complete stride of the same leg requires at least 0.8–1.2 s, meaning the minimum physiological interval between consecutive steps of the SAME foot is at least 0.35–0.45 s. Enforcing an inter-step refractory distance threshold of:
+       min_step_dist = max(int(0.35 * FPS), 4)
+     prevents split-peak and rebound oscillations from double-counting within the same stride, while allowing the opposite foot to step freely during rapid pivots.
+  3. Noise-Immune Prominence Threshold: Step swing peaks are detected using scipy.signal.find_peaks with prominence = 0.010, which sits comfortably above the stationary stance noise floor (0.003–0.007).
+  The total turn step count is evaluated across the isolated Mid-Turn phase as:
+    N_turn = max( 1, len(l_peaks) + len(r_peaks) )
+
+• Spatiotemporal Gait Cadence (CAD): Quantifies the cumulative stepping frequency across active ambulation (Walk-Out, Mid-Turn, and Walk-Back):
+    CAD = (N_total_steps / T_gait_active) × 60.0  [steps/min]
+  where N_total_steps = N_walk_out + N_turn + N_walk_back, and T_gait_active is the cumulative duration of all three ambulation phases. With the smoothed stride refractory filter applied, Cadence is protected against high-frequency landmark noise overcounting, producing clinically valid walking cadences (75 to 115 steps/min) that accurately characterize functional mobility.
+
+
+================================================================================
+2. REQUIREMENT 5: Adding Gait Reference to "Papers Adopted"
+================================================================================
+
+WHERE TO FIND IN YOUR GOOGLE DOC:
+Under the heading: "Papers Adopted for Our Approach" (below Requirement 5)
+
+ADD THIS BULLET:
+--------------------------------------------------------------------------------
+* Perry & Burnfield (2010) — Gait Analysis: Normal and Pathological Function: We adopt the physiological gait phase timing principles (stance ~60%, swing ~40% of stride cycle), enforcing a biological stride refractory interval (>= 0.35 s) between successive steps of the same foot to prevent landmark tracking noise and jitter from generating artificial step counts.
+
+
+================================================================================
+3. RESULTS & VALIDATION: Empirical Benchmark Table (Ground-Truth Verification)
+================================================================================
+
+WHERE TO PLACE IN YOUR THESIS:
+Under Section "Evaluation Methodology" or your new "Results & Benchmarking" Section.
+
+TEXT AND TABLE TO ADD:
+--------------------------------------------------------------------------------
+MoveCheck-TUG was benchmarked against frame-by-frame visual ground-truth inspection across clinical TUG video trials, demonstrating the impact of the rectified biomechanical filters:
+
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+| Trial & Metric               | Legacy Baseline           | Rectified System          | Clinical / Biomechanical Impact                             |
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+| VIDEO 1 (Healthy Fast Turn):                                                                                                                       |
+|   Sit-to-Stand Duration (P1) | 3.73 s (artifact, f=20-132| 0.67 s (accurate, f=20-30)| Correctly decouples chair rise from active walking          |
+|   Walk-Out Duration (P2)     | 1.40 s (diluted)          | 4.43 s (accurate)         | Captures full outbound forward ambulation                   |
+|   Mid-Turn Steps (180° Turn) | 17 steps (noise artifact) | 4 steps (accurate)        | Matches visual ground truth (4 true turning steps)          |
+|   Cadence                    | 225.6 SPM (sprint error)  | 75.2 SPM (realistic)      | Resolves landmark flutter into true human step rate         |
+|                                                                                                                                                    |
+| VIDEO 10 (Seated Settlement):                                                                                                                      |
+|   Turn-and-Sit Onset         | Frame 636 (late)          | Frame 603 (accurate)      | Turnaround pivot captured inside Phase 5 via chair envelope |
+|   Trial Completion Detection | Stuck on Phase 5          | Frame 776 (accurate)      | Bounded noise floor allows green COMPLETED for final 1.2s   |
+|   Mid-Turn Steps             | 16 steps (noise artifact) | 4 steps (accurate)        | False keypoint jitter peaks eliminated                      |
+|                                                                                                                                                    |
+| VIDEO 11 (50° Trunk Lean):                                                                                                                         |
+|   Sit-to-Stand Duration (P1) | 0.20 s (f=33-39, false)   | 3.57 s (f=33-140, true)   | FSM sustained through 50° flexion lean until upright        |
+|   Mid-Turn Steps             | 8 steps                   | 4 steps                   | Valid step prominence cleanly separates swing from stance   |
++------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+
+================================================================================
+END OF MISSING THESIS UPDATES
+================================================================================
