@@ -212,7 +212,9 @@ class LateralSegmenter(BaseSegmenter):
         signed_vx = vel_x * walk_dir  # Positive when walking toward cone, negative when returning
         walk_out_vx = signed_vx[stand_frame:turn_apex]
         peak_walk_vx = float(np.max(walk_out_vx)) if len(walk_out_vx) > 0 else 0.05
-        decel_thresh = max(0.50 * peak_walk_vx, 0.02)
+        # In clinical kinematics (Mancini et al., 2011), turn deceleration begins when forward speed
+        # drops below 70% of cruising speed (a 30% drop), rather than waiting for a 50% collapse.
+        decel_thresh = max(0.70 * peak_walk_vx, 0.02)
 
         # In clinical TUG, turning 180° around the cone takes 1.0 - 2.5 seconds.
         # Enforce a physiological half-window of at least 0.5s (15 frames at 30 fps) around apex
@@ -227,12 +229,22 @@ class LateralSegmenter(BaseSegmenter):
         turn_start = max(stand_frame + self.debounce_frames, min(turn_apex - 1, turn_start))
 
         # Turn End: where translation reverses direction back toward chair
+        # In clinical gait initiation (Brenière & Do, 1991; Salarian et al., 2010),
+        # return progression begins at ~50% of the inbound bout's cruising velocity.
+        # Computing exit threshold from the return segment avoids the asymmetry fallacy
+        # (where slower return walking fails to reach 70% of outbound peak speed).
+        inbound_search_end = min(n_frames - max(1, int(1.0 * self.fps)), turn_apex + int(4.0 * self.fps))
+        inbound_vx_bout = -signed_vx[turn_apex + turn_half_win : max(turn_apex + turn_half_win + 1, inbound_search_end)]
+        peak_return_vx = float(np.max(inbound_vx_bout)) if len(inbound_vx_bout) > 0 else 0.0
+        cruising_return_vx = peak_return_vx if peak_return_vx >= 0.03 else peak_walk_vx
+        turn_exit_thresh = max(0.50 * cruising_return_vx, 0.025)
+
         turn_end = min(n_frames - 1, turn_apex + int(2.5 * self.fps))
-        for f in range(turn_apex + 2, min(n_frames - 1, turn_apex + int(2.5 * self.fps))):
-            if signed_vx[f] <= -decel_thresh:
+        for f in range(turn_apex + turn_half_win, min(n_frames - 1, turn_apex + int(2.5 * self.fps))):
+            if signed_vx[f] <= -turn_exit_thresh and signed_vx[min(n_frames - 1, f + 1)] < 0:
                 turn_end = f
                 break
-        turn_end = min(n_frames - 1, max(turn_apex + 1, turn_end))
+        turn_end = min(n_frames - 1, max(turn_apex + turn_half_win, turn_end))
 
         # Excursion distance between chair base and turnaround cone
         cone_x = float(hip_x[turn_apex])

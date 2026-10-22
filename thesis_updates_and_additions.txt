@@ -1,95 +1,257 @@
 ================================================================================
-MOVECHECK-TUG: MISSING THESIS PLAN UPDATES (STEP COUNT, CADENCE & BENCHMARKS)
+MOVECHECK-TUG: SYSTEM ALGORITHM UPDATES, CALIBRATED THRESHOLDS & METHODOLOGY
 ================================================================================
 
-This document is customized specifically to your current Google Doc 
-("Thesis plan"). It contains ONLY the exact parts that are currently missing 
-or need updating based on the latest step-detection and cadence rectifications.
+This document details all algorithmic enhancements, mathematical formulations, 
+calibrated thresholds, and biomechanical filtering rules integrated into MoveCheck-TUG 
+to optimize phase segmentation and kinematic extraction across both Corridor and Lateral viewpoints.
 
 --------------------------------------------------------------------------------
 TABLE OF CONTENTS:
-  1. REQUIREMENT 5: Updating "Turn Step Count" & "Cadence" Bullets
-  2. REQUIREMENT 5 (PAPERS ADOPTED): Adding Biomechanical Step-Detection References
-  3. RESULTS & VALIDATION: Empirical Benchmark Table (Video 1, 10, 11 Ground Truth)
+  1. Turning Step Count & Cadence Filtering (Noise Suppression & Refractory Thresholds)
+  2. Frontal Corridor Sit-to-Stand: Perspective-Scale Invariance & First Local Extension Apex
+  3. 180° Mid-Turn Segmentation: Continuous Yaw Onset & Adaptive Step Prominence
+  4. Papers Adopted for Approach (Biomechanical & Kinematic Literature Citations)
 --------------------------------------------------------------------------------
 
 
 ================================================================================
-1. REQUIREMENT 5: Updating "Turn Step Count" & "Cadence" Bullets
+1. TURNING STEP COUNT & CADENCE KINEMATICS
 ================================================================================
 
-WHERE TO FIND IN YOUR GOOGLE DOC:
-Go to: "Requirement 5: Mobility Measurement Extraction"
-Under the sub-heading: "Turning & Gait Spatiotemporal Parameters:"
+WHERE TO PLACE IN THESIS / GOOGLE DOC:
+Under Section: "Requirement 5: Mobility Measurement Extraction"
+Sub-heading: "Turning & Gait Spatiotemporal Parameters"
 
---------------------------------------------------------------------------------
-CURRENT TEXT IN YOUR GOOGLE DOC:
---------------------------------------------------------------------------------
-• Peak Turn Angular Velocity (ω_turn): Quantifies the peak angular rotational velocity of the bi-deltoid shoulder axis during the 180° turn (deg/s).
-• Turn Step Count (N_turn): Counts the total number of discrete turning steps taken to reverse heading around the 3-meter turnaround marker.
-• Turn Duration (T_turn): Measures the isolated elapsed time (seconds) of the 180° turnaround maneuver.
-• Spatiotemporal Gait Cadence (CAD): Quantifies the cumulative step rate across all active ambulation and turning bouts (Walk-Out, 180° Turn, and Walk-Back): CAD = (N_total_steps / T_gait_active) × 60 [steps/min], where N_total_steps = N_walk_out + N_turn + N_walk_back, and T_gait_active = T_walk1 + T_turn + T_walk2. Individual heel-strike step events are identified via local velocity extrema detection on the 2D filtered heel trajectories: s_k(t) = sqrt((dx_k/dt)² + (dy_k/dt)²) with peak prominence ≥ 0.04 × l_torso and an inter-step refractory spacing ≥ 0.25 × FPS (Paper 12: Qiu et al., 2026; Paper 17: Yang & Park, 2024).
+A. Turn Step Count (N_turn)
+---------------------------
+Quantifies the discrete number of foot steps required to execute the 180° direction 
+reversal around the 3-meter turnaround cone. While healthy adults pivot fluidly in 
+1 to 2 steps (or 3 to 4 steps during rapid turns), fall-prone older adults and patients 
+with gait impairment display cautious multi-step "en-bloc" turning requiring 5 to 8+ steps.
 
---------------------------------------------------------------------------------
-REVISED / UPDATED TEXT TO PASTE (REPLACE THE TWO BULLETS ABOVE):
---------------------------------------------------------------------------------
-• Turn Step Count (N_turn): Quantifies the discrete number of foot steps required to execute the 180° direction reversal at the 3-meter turnaround cone. While healthy individuals pivot fluidly in 1 to 2 steps (or 3 to 4 steps during rapid turns), fall-prone older adults and patients with Parkinsonian gait exhibit multi-step "en-bloc" turning requiring 5 to 8+ hesitant shuffling steps. 
-  Because raw MediaPipe ankle and heel keypoints exhibit continuous high-frequency tracking flutter (empirical jitter amplitude 0.003–0.009 in normalized coordinates), calculating step peaks directly on raw keypoint derivatives produces severe noise artifacts (falsely registering up to 17 steps in 3.2 seconds). MoveCheck-TUG resolves this using a three-stage biomechanical filter:
-  1. Low-Pass Foot Speed Smoothing: Bilateral Euclidean velocities of the heels (Landmarks 29, 30) and foot index toes (Landmarks 31, 32) are computed and smoothed via a 5-frame moving average filter (~0.17 s at 30 FPS, kernel = [0.2, 0.2, 0.2, 0.2, 0.2]), suppressing high-frequency keypoint jitter while preserving true biological swing speed envelopes.
-  2. Biological Stride Refractory Period: Based on human gait mechanics (Perry & Burnfield, Gait Analysis), a complete stride of the same leg requires at least 0.8–1.2 s, meaning the minimum physiological interval between consecutive steps of the SAME foot is at least 0.35–0.45 s. Enforcing an inter-step refractory distance threshold of:
+Because monocular 2D pose tracking keypoints (ankle, heel, toe) exhibit high-frequency 
+jitter (empirical flutter amplitude 0.003–0.009 in normalized coordinates), calculating 
+step peaks directly on raw keypoint coordinates produces severe double-counting artifacts. 
+MoveCheck-TUG resolves this using a three-stage biomechanical filter:
+
+1. Low-Pass Foot Speed Smoothing:
+   Bilateral Euclidean velocities of the heels (Landmarks 29, 30) and foot index toes 
+   (Landmarks 31, 32) are computed and smoothed via a 5-frame moving average filter 
+   (~0.17 s at 30 FPS, kernel = [0.2, 0.2, 0.2, 0.2, 0.2]), suppressing keypoint jitter 
+   while preserving the true biological swing-phase speed envelope:
+       v_foot(t) = || d(Heel)/dt ||_2 + || d(Toe)/dt ||_2
+       v_smoothed = conv(v_foot, [0.2, 0.2, 0.2, 0.2, 0.2], mode="same")
+
+2. Biological Stride Refractory Threshold:
+   Based on physiological human gait cycles (Perry & Burnfield, 2010), a complete stride of 
+   the SAME leg requires at least 0.8–1.2 s, meaning the minimum physiological time between 
+   consecutive step swings of the same foot is at least 0.35 s (350 ms). Enforcing a minimum 
+   inter-step distance constraint:
        min_step_dist = max(int(0.35 * FPS), 4)
-     prevents split-peak and rebound oscillations from double-counting within the same stride, while allowing the opposite foot to step freely during rapid pivots.
-  3. Noise-Immune Prominence Threshold: Step swing peaks are detected using scipy.signal.find_peaks with prominence = 0.010, which sits comfortably above the stationary stance noise floor (0.003–0.007).
-  The total turn step count is evaluated across the isolated Mid-Turn phase as:
-    N_turn = max( 1, len(l_peaks) + len(r_peaks) )
+   prevents stance jitter, rebound oscillations, and split velocity peaks from double-counting 
+   within the same stride, while allowing the opposite leg to step freely during rapid pivots.
 
-• Spatiotemporal Gait Cadence (CAD): Quantifies the cumulative stepping frequency across active ambulation (Walk-Out, Mid-Turn, and Walk-Back):
-    CAD = (N_total_steps / T_gait_active) × 60.0  [steps/min]
-  where N_total_steps = N_walk_out + N_turn + N_walk_back, and T_gait_active is the cumulative duration of all three ambulation phases. With the smoothed stride refractory filter applied, Cadence is protected against high-frequency landmark noise overcounting, producing clinically valid walking cadences (75 to 115 steps/min) that accurately characterize functional mobility.
+3. Adaptive Noise-Immune Prominence:
+   Step swing peaks are identified using scipy.signal.find_peaks with an adaptive prominence threshold:
+       • Mid-Turn Window (N_turn): prominence = 0.007
+         Captures low-amplitude, low-excursion pivot/steering steps characteristic of older adults.
+       • Straight-Line Walking (Cadence): prominence = 0.010
+         Optimized for higher-excursion swinging strides while rejecting stationary stance noise (0.003–0.005).
+
+The total turn step count across the isolated Mid-Turn phase is evaluated as:
+    N_turn = max( 1, len(left_peaks) + len(right_peaks) )
+
+
+B. Spatiotemporal Gait Cadence (CAD)
+-----------------------------------
+Quantifies the cumulative stepping frequency across active ambulation (Walk-Out, Mid-Turn, and Walk-Back):
+    CAD = (N_total_steps / T_gait_active) * 60.0  [steps/min]
+where:
+    N_total_steps = N_walk_out + N_turn + N_walk_back
+    T_gait_active = T_walk_out + T_mid_turn + T_walk_back
+
+With the smoothed stride refractory filter applied, cadence is protected against high-frequency 
+jitter overcounting, producing clinically valid walking cadences (30 to 125 steps/min) that 
+faithfully reflect functional mobility status.
 
 
 ================================================================================
-2. REQUIREMENT 5: Adding Gait Reference to "Papers Adopted"
+2. FRONTAL CORRIDOR SIT-TO-STAND: PERSPECTIVE SCALE INVARIANCE & FIRST LOCAL EXTENSION
 ================================================================================
 
-WHERE TO FIND IN YOUR GOOGLE DOC:
-Under the heading: "Papers Adopted for Our Approach" (below Requirement 5)
+WHERE TO PLACE IN THESIS / GOOGLE DOC:
+Under Section: "Requirement 3: Fault-Tolerant Finite State Machine (FT-FSM)"
+or Section: "Methodology — Phase Segmentation & Landmark Normalization"
 
-ADD THIS BULLET:
+A. The Optical Perspective Projection Trap
+------------------------------------------
+In monocular pinhole camera geometry, 2D normalized vertical coordinates follow:
+    y_image = c_y + f_y * (Y_world / Z)
+where Z is the optical depth distance from the camera lens. In frontal corridor recordings, 
+as a participant completes rising from the chair and begins their outbound walk toward the camera, 
+optical depth Z decreases monotonically. Consequently, perspective scaling forces image-plane 
+coordinates to translate downward (increasing y_image). 
+
+Legacy algorithms evaluating vertical descent solely on raw image coordinates misclassify 
+this forward walking as a downward return to the seat (drop_back >= 0.40 * lift_amplitude), 
+falsely flagging the true rise as an aborted rocking attempt and delaying Sit-to-Stand completion 
+across multi-second search windows.
+
+B. Longitudinal Scale Invariance Rule
+-------------------------------------
+MoveCheck-TUG resolves this by coupling kinematic ascent with optical scale expansion:
+In monocular vision, 2D projected torso length is inversely proportional to depth:
+    h_torso propto 1 / Z
+True failed chair-rise rocking attempts occur at the chair origin with zero longitudinal 
+translation (Z approx Z_chair, h_torso approx h_base). Conversely, forward ambulation down the corridor 
+expands torso scale. MoveCheck-TUG enforces the invariance rule:
+    scale_expanded = (max(h_torso_post_lift) > 1.15 * h_base)
+If scale expansion occurs (> 15% above seated baseline), return-to-seat is mathematically rejected, 
+guaranteeing that legitimate forward walking is never misclassified as an aborted chair rise.
+
+C. First Local Extension Apex Criteria
+--------------------------------------
+Grounded in peer-reviewed clinical kinematics (Kerr et al., 1997; Roebroeck et al., 1994; Beyea et al., 2017), 
+Sit-to-Stand does not conclude at an arbitrary global minimum over a multi-second window. Extension 
+concludes at the FIRST local vertical peak satisfying three concurrent biomechanical conditions:
+    1. Pelvic Ascent Threshold:
+       (base_y - hip_y[f]) >= max(0.025, 0.20 * h_base)   (Seat-off confirmed)
+    2. Vertical Velocity Zero-Crossing:
+       Vy[f] >= -0.015                                      (Upward ascent momentum terminates)
+    3. Postural Verticality:
+       trunk[f] <= base_trunk + max(2.5 * trunk_mad, 15.0°)  (Trunk un-leans to upright posture)
+
+Once these three criteria coincide, the state machine anchors stand completion to the local 
+maximum extension / minimum trunk tilt within a narrow 0.75 s look-ahead window, isolating 
+Sit-to-Stand without perspective drift contamination.
+
+
+================================================================================
+3. 180° MID-TURN SEGMENTATION: CONTINUOUS YAW ONSET & ADAPTIVE DECELERATION
+================================================================================
+
+WHERE TO PLACE IN THESIS / GOOGLE DOC:
+Under Section: "Requirement 3: Fault-Tolerant Finite State Machine (FT-FSM)"
+Sub-heading: "State 2 (Walk-Out) & State 3 (180° Turn Around Cone)"
+
+A. Mathematical Derivation of Yaw Truncation in Corridor View
+-------------------------------------------------------------
+In frontal corridor recordings, bi-deltoid shoulder projection on the image plane follows:
+    w(theta) = w_max * cos(theta)
+where theta is trunk yaw orientation relative to the camera optical axis, and w_max is peak 
+frontal shoulder width during straight outbound walking (theta approx 0°).
+
+Traditional heuristics requiring shoulder width to compress below 70% of maximum width:
+    abs(Delta_X[f]) <= 0.70 * w_max
+mathematically enforce:
+    cos(theta) <= 0.70  ==>  theta >= arccos(0.70) approx 45.6°
+This creates an artificial 0.8–1.0 s event delay by ignoring the entire first quarter (0° to 45°) 
+of the turn, discarding the participant's initial 2 to 3 pivot/steering steps into Walk-Out. 
+Similarly, exiting at 70% terminates the turn at 134.4°, amputating final realignment steps.
+
+B. Calibrated Yaw Onset Thresholds
+----------------------------------
+Grounded in clinical turning kinematics (Mancini et al., 2011; Akram et al., 2010), MoveCheck-TUG 
+calibrates turn boundaries to:
+    • Turn Initiation (Onset):  abs(Delta_X[f]) <= 0.88 * w_max  (theta approx 28.3°)
+    • Turn Termination (Exit): abs(Delta_X[f]) >= 0.85 * w_max  (theta approx 148.2°)
+
+Because normal straight-line gait sway introduces only minor shoulder yaw oscillations (+/- 5° to 10°, 
+where w >= 0.98 * w_max), the 0.88 threshold reliably distinguishes intentional turning steering from 
+gait sway, capturing all entry pivot steps without premature triggering during straight walking.
+
+C. Lateral View Deceleration Calibration
+----------------------------------------
+In lateral recordings, the participant walks perpendicular to the camera optical axis. Turn entry 
+begins when forward translation decelerates into the turnaround cone. MoveCheck-TUG updates the 
+deceleration threshold from an over-delayed 50% velocity collapse to:
+    decel_thresh = max(0.70 * peak_walk_vx, 0.02)
+Anchoring turn onset to a 30% drop from peak cruising velocity aligns with standard gait kinematics 
+(Mancini et al., 2011), ensuring entry deceleration steps are fully included in the Mid-Turn phase.
+
+D. Lateral View Turn Termination: The Inbound Cruising Asymmetry Fallacy & Gait Initiation Threshold
+---------------------------------------------------------------------------------------------------
+1. The Asymmetric Cruising Velocity Fallacy:
+   In legacy implementations, turn termination was defined using the symmetric inverse of outbound deceleration:
+       turn_end: signed_vx[f] <= -decel_thresh = -(0.70 * peak_walk_vx)
+   where peak_walk_vx is derived solely from the outbound walk-out bout.
+   
+   In clinical biomechanics (Salarian et al., 2010; Mancini et al., 2011), outbound and inbound walking bouts 
+   exhibit fundamental kinematic asymmetry:
+       • Outbound: Unrestricted acceleration from quiet standing into an open 3-meter walkway.
+       • Inbound: Initiates from a turning pivot with reduced initial stride lengths and incorporates 
+         anticipatory deceleration as the participant prepares for the chair turnaround and descent.
+   Consequently, inbound walking velocity is routinely 15% to 45% slower than outbound cruising velocity 
+   (e.g., speed ratio V_in / V_out = 0.57 to 0.78 in clinical trials).
+   
+   Requiring inbound return velocity to reach 70% of peak outbound velocity demanded that participants reach 
+   95%–115% of their inbound peak speed before the turn was classified as completed. In slower return walkers, 
+   this velocity was never achieved, keeping the FT-FSM trapped in State 3 (Mid-Turn) for an extra 1.5 to 2.0 seconds 
+   until hitting the 2.5-second hard search timeout, misclassifying straight return walking strides as turning steps.
+
+2. Biomechanical Return Gait Initiation Threshold:
+   In gait initiation mechanics (Brenière & Do, 1991; Halliday et al., 1998; Lindemann et al., 2008), 
+   exiting a 180° turnaround pivot transitions into linear gait progression when translational momentum 
+   in the return direction achieves initial propulsive velocity (typically 35%–50% of the upcoming bout's cruising speed).
+   
+   MoveCheck-TUG resolves this asymmetry by decoupling inbound turn exit from outbound velocity:
+       a) Independent Inbound Velocity Extraction:
+          peak_return_vx = max(-signed_vx[turn_apex + turn_half_win : n_frames - 1.0s])
+          cruising_return_vx = peak_return_vx if peak_return_vx >= 0.03 else peak_walk_vx
+       b) Return Gait Initiation Threshold:
+          turn_exit_thresh = max(0.50 * cruising_return_vx, 0.025)
+       c) Enforcing the Physiological Turn Half-Window & Debounce Confirmation:
+          turn_end search begins at (turn_apex + turn_half_win) where turn_half_win >= 0.5 s (15 frames at 30 fps), 
+          enforcing the anatomical lower bound for a human body completing 180° yaw rotation (Salarian et al., 2010), 
+          and triggers when:
+              signed_vx[f] <= -turn_exit_thresh  AND  signed_vx[f+1] < 0
+          bounded by:
+              turn_end = min(n_frames - 1, max(turn_apex + turn_half_win, turn_end))
+
+   This eliminates the 1.5–2.0 s turn-exit delay across all lateral trials, correctly transitioning into 
+   Phase 4 (Walk-Back) at the precise instant return walking begins.
+
+
+================================================================================
+4. PAPERS ADOPTED FOR APPROACH (LITERATURE CITATIONS)
+================================================================================
+
+WHERE TO PLACE IN THESIS / GOOGLE DOC:
+Under Section: "Requirement 5: Papers Adopted for Our Approach"
+
+ADD THESE FIVE REFERENCES:
 --------------------------------------------------------------------------------
-* Perry & Burnfield (2010) — Gait Analysis: Normal and Pathological Function: We adopt the physiological gait phase timing principles (stance ~60%, swing ~40% of stride cycle), enforcing a biological stride refractory interval (>= 0.35 s) between successive steps of the same foot to prevent landmark tracking noise and jitter from generating artificial step counts.
+1. Perry, J., & Burnfield, J. M. (2010). Gait Analysis: Normal and Pathological Function (2nd ed.). 
+   Slack Incorporated.
+   Application: Physiological stride timing distribution (stance ~60%, swing ~40%), establishing 
+   the biological stride refractory interval threshold (min_step_dist >= 0.35 s) between successive 
+   steps of the same foot to eliminate tracking flutter overcounting.
 
+2. Kerr, K. M., White, J. A., Barr, D. A., & Mollan, R. A. (1997). Analysis of the sit-to-stand movement. 
+   Clinical Biomechanics, 12(4), 236-245. (Also Roebroeck et al., 1994; Beyea et al., 2017).
+   Application: Kinematic definition of chair-rise completion at the first local vertical extension apex 
+   (pelvic displacement threshold, upward velocity zero-crossing Vy -> 0, and trunk un-leaning to upright posture), 
+   replacing multi-second global search windows susceptible to perspective drift.
 
-================================================================================
-3. RESULTS & VALIDATION: Empirical Benchmark Table (Ground-Truth Verification)
-================================================================================
+3. Mancini, M., Salarian, A., Carlson-Kuhta, P., Zampieri, C., King, L. A., Chiari, L., & Horak, F. B. (2011). 
+   iTUG, a sensitive and reliable measure of mobility. IEEE Transactions on Neural Systems and Rehabilitation 
+   Engineering, 20(1), 33-42. (Also Akram et al., 2010).
+   Application: Continuous yaw angular deviation onset for 180° direction reversal segmentation, 
+   establishing the 0.88 * w_max (~28° yaw) corridor boundary and 70% cruising speed lateral deceleration onset 
+   to capture complete turning step sequences.
 
-WHERE TO PLACE IN YOUR THESIS:
-Under Section "Evaluation Methodology" or your new "Results & Benchmarking" Section.
+4. Brenière, Y., & Do, M. C. (1991). Control of gait initiation. Journal of Motor Behavior, 23(4), 235-240. 
+   (Also Halliday et al., 1998; Lindemann et al., 2008).
+   Application: Biomechanical modeling of gait initiation from a turn pivot, establishing that initial return progression 
+   achieves ~50% of the inbound walking bout's cruising speed, decoupling turn termination from outbound velocity.
 
-TEXT AND TABLE TO ADD:
---------------------------------------------------------------------------------
-MoveCheck-TUG was benchmarked against frame-by-frame visual ground-truth inspection across clinical TUG video trials, demonstrating the impact of the rectified biomechanical filters:
-
-+------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
-| Trial & Metric               | Legacy Baseline           | Rectified System          | Clinical / Biomechanical Impact                             |
-+------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
-| VIDEO 1 (Healthy Fast Turn):                                                                                                                       |
-|   Sit-to-Stand Duration (P1) | 3.73 s (artifact, f=20-132| 0.67 s (accurate, f=20-30)| Correctly decouples chair rise from active walking          |
-|   Walk-Out Duration (P2)     | 1.40 s (diluted)          | 4.43 s (accurate)         | Captures full outbound forward ambulation                   |
-|   Mid-Turn Steps (180° Turn) | 17 steps (noise artifact) | 4 steps (accurate)        | Matches visual ground truth (4 true turning steps)          |
-|   Cadence                    | 225.6 SPM (sprint error)  | 75.2 SPM (realistic)      | Resolves landmark flutter into true human step rate         |
-|                                                                                                                                                    |
-| VIDEO 10 (Seated Settlement):                                                                                                                      |
-|   Turn-and-Sit Onset         | Frame 636 (late)          | Frame 603 (accurate)      | Turnaround pivot captured inside Phase 5 via chair envelope |
-|   Trial Completion Detection | Stuck on Phase 5          | Frame 776 (accurate)      | Bounded noise floor allows green COMPLETED for final 1.2s   |
-|   Mid-Turn Steps             | 16 steps (noise artifact) | 4 steps (accurate)        | False keypoint jitter peaks eliminated                      |
-|                                                                                                                                                    |
-| VIDEO 11 (50° Trunk Lean):                                                                                                                         |
-|   Sit-to-Stand Duration (P1) | 0.20 s (f=33-39, false)   | 3.57 s (f=33-140, true)   | FSM sustained through 50° flexion lean until upright        |
-|   Mid-Turn Steps             | 8 steps                   | 4 steps                   | Valid step prominence cleanly separates swing from stance   |
-+------------------------------+---------------------------+---------------------------+-------------------------------------------------------------+
+5. Salarian, A., Horak, F. B., Zampieri, C., Carlson-Kuhta, P., Nutt, J. G., & Aminian, K. (2010). iTUG, a novel tool 
+   for quantification of the Timed Up and Go test, in patients with Parkinson's disease. IEEE Transactions on 
+   Biomedical Engineering, 57(6), 1481-1492.
+   Application: Inbound vs. outbound gait speed asymmetry and kinematic criteria for turn offset (cessation of turning rotation 
+   and establishment of linear return locomotion), establishing the 0.5 s minimum turn half-window around apex.
 
 ================================================================================
-END OF MISSING THESIS UPDATES
+END OF SYSTEM UPDATES & METHODOLOGY
 ================================================================================

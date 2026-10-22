@@ -117,21 +117,27 @@ class CorridorSegmenter(BaseSegmenter):
 
                     horizon_arg = onset_candidate + int(np.argmin(hip_y[onset_candidate:check_horizon]))
                     post_lift_sub = hip_y[horizon_arg : min(n_frames, horizon_arg + int(1.2 * self.fps))]
+                    post_lift_h = h_torso[horizon_arg : min(n_frames, horizon_arg + int(1.2 * self.fps))]
 
                     # Return-to-seat check: Did pelvis drop back down toward seat?
-                    # 1. Did it drop back down by >= 40% of its lift amplitude?
-                    # 2. Or did it settle back down to within 0.15 * h_base of the seated baseline?
+                    # In corridor view, as a subject walks toward the camera, hip_y naturally increases in image
+                    # coordinates due to perspective projection. A true return-to-seat requires:
+                    # 1. Pelvis drops back toward the seat (drop_back >= 40% lift or hip_y >= base_y - 0.15 * h_base)
+                    # 2. Torso scale does NOT expand (h_torso remains <= 1.15 * h_base, confirming subject is still at chair)
                     drop_back = float(np.max(post_lift_sub) - min_y_horizon) if len(post_lift_sub) > 0 else 0.0
+                    scale_expanded = bool(np.max(post_lift_h) > 1.15 * h_base) if len(post_lift_h) > 0 else False
+
                     returned_to_seat = False
-                    if len(post_lift_sub) > 0:
+                    if len(post_lift_sub) > 0 and not scale_expanded:
                         returned_to_seat = (
                             drop_back >= 0.40 * max(lift_amplitude, 0.01)
                             or np.max(post_lift_sub) >= (base_y - 0.15 * h_base)
                         )
 
-                    # Full chair-rise requires substantial upward displacement (>= 30% torso length)
-                    # AND no immediate rebound back down into the chair.
-                    if lift_amplitude >= (0.30 * h_base) and not returned_to_seat:
+                    # Full chair-rise requires substantial upward displacement (>= 25% torso length or >= 0.025)
+                    # AND no return back down into the chair.
+                    min_rise_lift = max(0.025, 0.25 * h_base)
+                    if lift_amplitude >= min_rise_lift and not returned_to_seat:
                         # Full chair-rise confirmed
                         final_rise_frame = onset_candidate
                         break
@@ -155,53 +161,71 @@ class CorridorSegmenter(BaseSegmenter):
         # TUG trial and Sit-to-Stand begin on the initial movement attempt to stand
         start_frame = first_attempt_frame if first_attempt_frame is not None else final_rise_frame
 
-        # Stand completion:
-        # Locate vertical lift apex (lowest Y in image coordinates) across a wide physiological window (up to 6.0s)
-        search_window = min(n_frames, final_rise_frame + int(self.fps * 6.0))
-        apex_frame = final_rise_frame + int(np.argmin(hip_y[final_rise_frame:search_window]))
-        stand_y = float(hip_y[apex_frame])
-        delta_y = max(base_y - stand_y, 0.03)
-
-        # Pelvis reaches >= 85% standing height & velocity zero-crossing (Vy -> 0)
-        stand_85_y = base_y - 0.85 * delta_y
+        # -------------------------------------------------------------
+        # Stand Completion (Biomechanically Grounded First Local Extension)
+        # In clinical kinematics (Kerr et al., 1997; Roebroeck et al., 1994; Beyea et al., 2017),
+        # Sit-to-Stand extension concludes at the first local vertical peak where:
+        #   1. Pelvis achieves significant vertical lift (>= max(0.025, 0.20 * h_base))
+        #   2. Upward vertical velocity zero-crossing (Vy >= -0.015, upward ascent terminates)
+        #   3. Trunk returns to upright posture (trunk <= upright_trunk_thresh)
+        # This replaces global argmin over multi-second windows, avoiding perspective distortion
+        # artifacts during corridor walking while correctly capturing true chair-rise completion.
+        # -------------------------------------------------------------
         upright_trunk_thresh = base_trunk + max(2.5 * min(self.profile.trunk_angle_mad, 2.0), 15.0)
+        min_lift_req = max(0.025, 0.20 * h_base)
+        max_stand_search = min(n_frames, final_rise_frame + int(self.fps * 4.5))
+        stand_frame = None
 
-        stand_frame = apex_frame
-        found_upright = False
-        for f in range(final_rise_frame + self.debounce_frames, search_window):
-            reached_85 = hip_y[f] <= stand_85_y
-            velocity_settled = vel_y[f] >= -0.015  # Upward velocity decelerates toward zero
+        for f in range(final_rise_frame + self.debounce_frames, max_stand_search):
+            lift_from_base = base_y - hip_y[f]
+            velocity_settled = vel_y[f] >= -0.015  # Upward velocity zero-crossing
             is_upright = trunk[f] <= upright_trunk_thresh
 
-            # Full stand requires upright trunk extension (not bowed forward in mid-rise)
-            if reached_85 and velocity_settled and is_upright:
-                # Once upright posture is attained, advance to the completion of extension (minimum trunk tilt)
-                look_ahead = min(search_window, f + int(self.fps * 1.0))
+            if lift_from_base >= min_lift_req and velocity_settled and is_upright:
+                # Capture the peak of extension (minimum trunk tilt / local maximum lift)
+                look_ahead = min(max_stand_search, f + int(self.fps * 0.75))
                 min_trunk_f = f + int(np.argmin(trunk[f:look_ahead]))
                 stand_frame = min_trunk_f
-                found_upright = True
                 break
 
-        if not found_upright:
-            # Fallback for stooped posture or synthetic tests without trunk un-leaning
+        if stand_frame is None:
+            # Fallback for stooped posture or synthetic tests where trunk un-leaning is muted
+            for f in range(final_rise_frame + self.debounce_frames, max_stand_search):
+                lift_from_base = base_y - hip_y[f]
+                velocity_settled = vel_y[f] >= -0.015
+                if lift_from_base >= min_lift_req and velocity_settled:
+                    look_ahead = min(max_stand_search, f + int(self.fps * 0.75))
+                    stand_frame = f + int(np.argmin(trunk[f:look_ahead]))
+                    break
+
+        if stand_frame is None:
             cand_start = final_rise_frame + self.debounce_frames
-            trunk_sub = trunk[cand_start:search_window]
-            stand_frame = cand_start + int(np.argmin(trunk_sub)) if len(trunk_sub) > 0 else apex_frame
+            trunk_sub = trunk[cand_start:max_stand_search]
+            stand_frame = cand_start + int(np.argmin(trunk_sub)) if len(trunk_sub) > 0 else (final_rise_frame + int(self.fps * 1.5))
 
         stand_frame = max(stand_frame, final_rise_frame + self.debounce_frames)
+        stand_y = float(hip_y[stand_frame])
+        delta_y = max(base_y - stand_y, 0.025)
 
         # -------------------------------------------------------------
         # STATE 2: Walk-Out & STATE 3: 180° Turn (Cone Turn)
         # Thesis: Scale peak (dH/dt -> 0) + Shoulder plane yaw inversion (ΔX sign flip)
         # -------------------------------------------------------------
-        walking_sub_h = h_torso[stand_frame : min(n_frames - 30, stand_frame + int(4.0 * self.fps))]
-        approaching_camera = (np.max(walking_sub_h) - h_base) >= (h_base - np.min(walking_sub_h))
+        walking_sub_end = max(stand_frame + 1, min(n_frames, stand_frame + int(4.0 * self.fps)))
+        walking_sub_h = h_torso[stand_frame:walking_sub_end]
+        approaching_camera = (np.max(walking_sub_h) - h_base) >= (h_base - np.min(walking_sub_h)) if len(walking_sub_h) > 0 else True
 
-        post_stand_h = h_torso[stand_frame : n_frames - int(1.5 * self.fps)]
-        if approaching_camera:
-            scale_peak_idx = stand_frame + int(np.argmax(post_stand_h))
+        end_search_h = max(stand_frame + 1, n_frames - int(1.5 * self.fps))
+        if end_search_h <= stand_frame:
+            end_search_h = n_frames
+        post_stand_h = h_torso[stand_frame:end_search_h]
+        if len(post_stand_h) > 0:
+            if approaching_camera:
+                scale_peak_idx = stand_frame + int(np.argmax(post_stand_h))
+            else:
+                scale_peak_idx = stand_frame + int(np.argmin(post_stand_h))
         else:
-            scale_peak_idx = stand_frame + int(np.argmin(post_stand_h))
+            scale_peak_idx = min(n_frames - 1, stand_frame + int(1.0 * self.fps))
 
         # Sign flip of Delta X at the cone
         search_swap_start = max(stand_frame + self.debounce_frames, scale_peak_idx - int(1.2 * self.fps))
@@ -216,18 +240,24 @@ class CorridorSegmenter(BaseSegmenter):
         turn_apex = int(0.5 * scale_peak_idx + 0.5 * sign_flip_frame)
         turn_half_win = max(int(0.5 * self.fps), 15)
 
-        # Dynamic turn boundaries based on shoulder compression and sign inversion
+        # Dynamic turn boundaries based on shoulder yaw rotation (Mancini et al., 2011; Akram et al., 2010)
+        # Onset of 180° turn occurs when the body initiates yaw rotation away from the straight optical axis.
+        # In projection, w(θ) = w_0 * cos(θ). A threshold of ~0.88 * max_w corresponds to ~28° of yaw deviation,
+        # reliably separating turn entry from normal straight-walking gait sway without amputating the initial steering steps.
         max_sh_w = float(np.nanmax(shoulder_widths[:turn_apex])) if turn_apex > 0 else 0.10
-        turn_start = max(stand_frame + self.debounce_frames, turn_apex - turn_half_win)
+        turn_entry_thresh = 0.88 * max_sh_w
+        turn_exit_thresh = 0.85 * max_sh_w
+
+        turn_start = max(stand_frame + self.debounce_frames, turn_apex - int(2.5 * self.fps))
         for f in range(turn_apex - 2, stand_frame + self.debounce_frames, -1):
-            if np.sign(delta_x[f]) == initial_facing_sign and abs(delta_x[f]) >= 0.70 * max_sh_w:
+            if np.sign(delta_x[f]) == initial_facing_sign and abs(delta_x[f]) >= turn_entry_thresh:
                 turn_start = f
                 break
         turn_start = max(stand_frame + self.debounce_frames, min(turn_start, turn_apex - turn_half_win))
 
-        turn_end = min(n_frames - 1, turn_apex + turn_half_win)
+        turn_end = min(n_frames - int(1.5 * self.fps), turn_apex + int(2.5 * self.fps))
         for f in range(turn_apex + 2, min(n_frames - int(1.5 * self.fps), turn_apex + int(2.5 * self.fps))):
-            if np.sign(delta_x[f]) != initial_facing_sign and abs(delta_x[f]) >= 0.70 * max_sh_w:
+            if np.sign(delta_x[f]) != initial_facing_sign and abs(delta_x[f]) >= turn_exit_thresh:
                 turn_end = f
                 break
         turn_end = min(n_frames - int(1.5 * self.fps), max(turn_end, turn_apex + turn_half_win))

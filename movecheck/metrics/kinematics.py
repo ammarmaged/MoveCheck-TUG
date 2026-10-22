@@ -272,6 +272,7 @@ class KinematicsExtractor:
             landmarks_seq=landmarks_seq,
             sf=turn_interval.start_frame,
             ef=turn_interval.end_frame,
+            prominence=0.007,
         )
         # Frail adults take 4-8 steps, healthy take 1-2 steps. Clamp minimum to 1
         return max(1, total_turn_steps)
