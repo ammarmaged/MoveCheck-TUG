@@ -9,7 +9,7 @@ Biomechanical kinematic feature extraction for Timed Up and Go (TUG):
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 import numpy as np
 from scipy import signal
 
@@ -22,7 +22,6 @@ from movecheck.segmentation.base_segmenter import (
     TUGPhase,
 )
 from movecheck.signal_processing.filters import butterworth_lowpass_filter
-from movecheck.signal_processing.normalizer import compute_trunk_angle
 
 
 class StepConfidenceTier(str, Enum):
@@ -35,6 +34,14 @@ class StepConfidenceTier(str, Enum):
 class TrackingOcclusionError(RuntimeError):
     """Raised when lower limbs are severely occluded or outside camera field of view."""
     pass
+
+
+def _safe_nanmean(arr: np.ndarray, default: float = 0.0) -> float:
+    """Computes nanmean without throwing RuntimeWarning on all-NaN slices."""
+    if len(arr) == 0 or np.all(np.isnan(arr)):
+        return default
+    val = float(np.nanmean(arr))
+    return default if np.isnan(val) else val
 
 
 @dataclass(frozen=True)
@@ -51,6 +58,7 @@ class KinematicMetrics:
 
     # Spatiotemporal gait cadence
     cadence_steps_per_min: float = 0.0
+    total_ambulation_steps: int = 0
 
     # Transfer kinematics
     sts_rocking_attempts: int = 0
@@ -67,6 +75,7 @@ class KinematicMetrics:
             "walk_in_speed_mps": round(self.walk_in_speed_mps, 3),
             "speed_ratio": round(self.speed_ratio, 3),
             "cadence_steps_per_min": round(self.cadence_steps_per_min, 1),
+            "total_ambulation_steps": self.total_ambulation_steps,
             "turn_step_count": self.turn_step_count,
             "sts_rocking_attempts": self.sts_rocking_attempts,
             "turn_step_confidence": self.turn_step_confidence,
@@ -81,7 +90,7 @@ class KinematicMetrics:
             f"  • Outbound Walk  : {self.walk_out_speed_mps:.2f} m/s\n"
             f"  • Inbound Walk   : {self.walk_in_speed_mps:.2f} m/s\n"
             f"  • Speed Ratio    : {self.speed_ratio:.2f}\n"
-            f"  • Cadence        : {self.cadence_steps_per_min:.1f} steps/min\n"
+            f"  • Cadence        : {self.cadence_steps_per_min:.1f} steps/min ({self.total_ambulation_steps} steps)\n"
             f"Turning Dynamics (180° Mid-Turn Only):\n"
             f"  • Mid-Turn Steps : {self.turn_step_count} steps [{self.turn_step_confidence} Confidence via {self.turn_step_tracking_joint}]\n"
             f"  • Tracking Note  : {self.turn_step_quality_note}\n"
@@ -139,7 +148,6 @@ class KinematicsExtractor:
         Returns:
             KinematicMetrics container.
         """
-        n_frames = len(landmarks_seq)
         phases = segmentation.phases
 
         # Sanitize landmark coordinates against missing frame detections (NaNs)
@@ -156,13 +164,13 @@ class KinematicsExtractor:
             + landmarks_seq[:, LandmarkIndex.RIGHT_HIP, 0]
         ) / 2.0
 
-        # Filter signals
-        filt_hip_y = butterworth_lowpass_filter(mid_hip_y, cutoff_hz=1.2, fs=self.fps)
-        filt_hip_x = butterworth_lowpass_filter(mid_hip_x, cutoff_hz=1.2, fs=self.fps)
-
-        # Trunk flexion angle series
-        trunk_angles = np.array([compute_trunk_angle(lm) for lm in landmarks_seq])
-        filt_trunk = butterworth_lowpass_filter(trunk_angles, cutoff_hz=1.2, fs=self.fps)
+        # Filter signals (require at least 16 frames for 4th-order Butterworth filtfilt)
+        if len(mid_hip_y) > 15:
+            filt_hip_y = butterworth_lowpass_filter(mid_hip_y, cutoff_hz=1.2, fs=self.fps)
+            filt_hip_x = butterworth_lowpass_filter(mid_hip_x, cutoff_hz=1.2, fs=self.fps)
+        else:
+            filt_hip_y = mid_hip_y
+            filt_hip_x = mid_hip_x
 
         # 2. Subtask Walking Speeds & Dynamics
         v_out, v_in, speed_ratio = self._compute_walking_speeds(
@@ -178,7 +186,7 @@ class KinematicsExtractor:
         )
 
         # 4. Spatiotemporal Gait Cadence (Steps per Minute)
-        cadence_spm = self._compute_cadence(
+        cadence_spm, total_steps = self._compute_cadence(
             landmarks_seq=landmarks_seq,
             phases=phases,
             turn_steps=turn_steps,
@@ -197,8 +205,9 @@ class KinematicsExtractor:
             walk_out_speed_mps=v_out,
             walk_in_speed_mps=v_in,
             speed_ratio=speed_ratio,
-            cadence_steps_per_min=cadence_spm,
             turn_step_count=turn_steps,
+            cadence_steps_per_min=cadence_spm,
+            total_ambulation_steps=total_steps,
             sts_rocking_attempts=rocking_count,
             turn_step_confidence=turn_conf,
             turn_step_tracking_joint=turn_joint,
@@ -222,9 +231,9 @@ class KinematicsExtractor:
 
         if out_interval and out_interval.duration > 0.05:
             if mode == ViewpointMode.LATERAL:
-                dx_norm = abs(
-                    filt_hip_x[out_interval.end_frame] - filt_hip_x[out_interval.start_frame]
-                )
+                end_f = min(out_interval.end_frame, len(filt_hip_x) - 1)
+                start_f = min(out_interval.start_frame, len(filt_hip_x) - 1)
+                dx_norm = abs(filt_hip_x[end_f] - filt_hip_x[start_f])
                 dist_m = dx_norm * self.meters_per_norm_unit
                 # If calibrated distance is too small/large due to framing, bound with standard 3m track
                 dist_m = max(dist_m, 0.5)
@@ -235,9 +244,9 @@ class KinematicsExtractor:
 
         if in_interval and in_interval.duration > 0.05:
             if mode == ViewpointMode.LATERAL:
-                dx_norm = abs(
-                    filt_hip_x[in_interval.end_frame] - filt_hip_x[in_interval.start_frame]
-                )
+                end_f = min(in_interval.end_frame, len(filt_hip_x) - 1)
+                start_f = min(in_interval.start_frame, len(filt_hip_x) - 1)
+                dx_norm = abs(filt_hip_x[end_f] - filt_hip_x[start_f])
                 dist_m = dx_norm * self.meters_per_norm_unit
                 dist_m = max(dist_m, 0.5)
                 v_in = float(dist_m / in_interval.duration)
@@ -289,6 +298,8 @@ class KinematicsExtractor:
         Returns:
             Tuple of (step_count, confidence_tier, tracking_joint_desc, quality_diagnostic_note).
         """
+        sf = max(0, sf)
+        ef = min(len(landmarks_seq), ef)
         if ef <= sf + 4:
             return 0, StepConfidenceTier.TIER_3_UNRELIABLE.value, "untracked", "Window too short for gait analysis (< 5 frames)."
 
@@ -323,20 +334,20 @@ class KinematicsExtractor:
                 else LandmarkIndex.RIGHT_FOOT_INDEX
             )
 
-            heel_vis = np.nanmean(win[:, heel_idx, 3])
-            heel_y = np.nanmean(win[:, heel_idx, 1])
-            ankle_vis = np.nanmean(win[:, ankle_idx, 3])
-            ankle_y = np.nanmean(win[:, ankle_idx, 1])
-            knee_vis = np.nanmean(win[:, knee_idx, 3])
-            knee_y = np.nanmean(win[:, knee_idx, 1])
+            heel_vis = _safe_nanmean(win[:, heel_idx, 3], default=0.0)
+            heel_y = _safe_nanmean(win[:, heel_idx, 1], default=1.0)
+            ankle_vis = _safe_nanmean(win[:, ankle_idx, 3], default=0.0)
+            ankle_y = _safe_nanmean(win[:, ankle_idx, 1], default=1.0)
+            knee_vis = _safe_nanmean(win[:, knee_idx, 3], default=0.0)
+            knee_y = _safe_nanmean(win[:, knee_idx, 1], default=1.0)
 
             # Tier 1: Optimal Distal Foot Tracking
             if heel_vis >= 0.50 and heel_y < 0.92:
-                toe_vis = np.nanmean(win[:, toe_idx, 3])
-                toe_y = np.nanmean(win[:, toe_idx, 1])
+                toe_vis = _safe_nanmean(win[:, toe_idx, 3], default=0.0)
+                toe_y = _safe_nanmean(win[:, toe_idx, 1], default=1.0)
                 if toe_vis >= 0.50 and toe_y < 0.92:
                     return (win[:, heel_idx, :2] + win[:, toe_idx, :2]) / 2.0, "heel_toe", 1
-                return win[:, heel_idx, :2], "heel_toe", 1
+                return win[:, heel_idx, :2], "heel", 1
 
             # Tier 2: Proximal Kinematic Fallback
             elif ankle_vis >= 0.50 and ankle_y < 0.94:
@@ -394,7 +405,7 @@ class KinematicsExtractor:
             r_spd_f, distance=min_dist_frames, prominence=prominence
         )
 
-        all_peaks = []
+        all_peaks: List[Tuple[int, float, str]] = []
         for p, pr in zip(l_peaks, l_props["prominences"]):
             all_peaks.append((p, pr, "L"))
         for p, pr in zip(r_peaks, r_props["prominences"]):
@@ -403,7 +414,7 @@ class KinematicsExtractor:
         # Interlimb physiological refractory fusion (human foot strike cadence limit >= 250 ms)
         all_peaks.sort(key=lambda x: x[0])
         ref_frames = max(int(refractory_sec * self.fps), 4)
-        filtered = []
+        filtered: List[Tuple[int, float, str]] = []
         for peak in all_peaks:
             if not filtered:
                 filtered.append(peak)
@@ -452,10 +463,12 @@ class KinematicsExtractor:
         landmarks_seq: np.ndarray,
         phases: Dict[TUGPhase, PhaseInterval],
         turn_steps: int,
-    ) -> float:
+    ) -> Tuple[float, int]:
         """
-        Calculates cadence in steps per minute (SPM) over active ambulation.
+        Calculates cadence in steps per minute (SPM) over active ambulation and total steps.
         Cadence = (Total Ambulation Steps / Total Ambulation Duration in Minutes).
+        Returns:
+            Tuple of (cadence_spm, total_ambulation_steps).
         """
         out_interval = phases.get(TUGPhase.WALK_OUT)
         turn_interval = phases.get(TUGPhase.MID_TURN)
@@ -495,23 +508,9 @@ class KinematicsExtractor:
 
         if ambulation_sec > 0.1 and total_steps > 0:
             cadence = (total_steps / ambulation_sec) * 60.0
-            return float(round(cadence, 1))
+            return float(round(cadence, 1)), total_steps
 
-        return 0.0
-
-        total_steps = walk_out_steps + turn_steps + walk_in_steps
-
-        # Total ambulation duration (Walk-Out + Mid-Turn + Walk-In)
-        ambulation_sec = 0.0
-        for interval in (out_interval, turn_interval, in_interval):
-            if interval and interval.duration > 0:
-                ambulation_sec += interval.duration
-
-        if ambulation_sec > 0.1 and total_steps > 0:
-            cadence = (total_steps / ambulation_sec) * 60.0
-            return float(round(cadence, 1))
-
-        return 0.0
+        return 0.0, (total_steps if ambulation_sec > 0.05 else 0)
 
     def _compute_sts_rocking_attempts(
         self,

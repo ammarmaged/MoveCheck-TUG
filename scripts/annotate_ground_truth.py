@@ -17,7 +17,8 @@ HEADERS = [
     "Mid_Turn_Steps_true", "Incomplete_Chair_Rises_true",
     "T_STS_true (s)", "T_walk1_true (s)", "T_turn_true (s)",
     "T_walk2_true (s)", "T_sit_true (s)", "T_total_true (s)",
-    "Outbound_Speed_true (m/s)", "Inbound_Speed_true (m/s)", "Speed_Ratio_true"
+    "Outbound_Speed_true (m/s)", "Inbound_Speed_true (m/s)", "Speed_Ratio_true",
+    "Total_Steps_true", "Cadence_true (steps/min)"
 ]
 
 WINDOW_NAME = "MoveCheck-TUG Ground Truth Annotator"
@@ -88,6 +89,7 @@ def annotate_video(video_path: Path, existing_data: dict = None):
         "6_F_end": None,
     }
     turn_steps = 0
+    total_steps = 0
     inc_rises = 0
     view_mode = "CORRIDOR"
     curr_frame = 0
@@ -102,6 +104,7 @@ def annotate_video(video_path: Path, existing_data: dict = None):
             marks["5_F_sit_start"] = int(existing_data["F_sit_start"]) if existing_data.get("F_sit_start") else None
             marks["6_F_end"] = int(existing_data["F_end"]) if existing_data.get("F_end") else None
             turn_steps = int(float(existing_data.get("Mid_Turn_Steps_true", 0)))
+            total_steps = int(float(existing_data.get("Total_Steps_true", 0))) if existing_data.get("Total_Steps_true") else 0
             inc_rises = int(float(existing_data.get("Incomplete_Chair_Rises_true", 0)))
 
             # Jump directly to turn start if available, otherwise frame 0
@@ -145,9 +148,9 @@ def annotate_video(video_path: Path, existing_data: dict = None):
         # -------------------------------------------------------------
         # CREATE DEDICATED TOP HEADER BAR (Video is NEVER cropped or covered!)
         # -------------------------------------------------------------
-        header_h = 105
+        header_h = 125
         # Ensure header is wide enough for text
-        canvas_w = max(w, 880)
+        canvas_w = max(w, 920)
         header = np.full((header_h, canvas_w, 3), (25, 25, 30), dtype=np.uint8)
 
         # Pad video width if header is wider
@@ -158,6 +161,13 @@ def annotate_video(video_path: Path, existing_data: dict = None):
         else:
             video_padded = frame
 
+        # Calculate live gait cadence preview
+        f_st_preview = marks["2_F_stand_end"]
+        f_ss_preview = marks["5_F_sit_start"]
+        t_gait_preview = ((f_ss_preview - f_st_preview) / fps) if (f_st_preview is not None and f_ss_preview is not None and f_ss_preview > f_st_preview) else 0.0
+        cad_preview = round((total_steps / t_gait_preview) * 60.0, 1) if (t_gait_preview > 0 and total_steps > 0) else 0.0
+        cad_preview_str = f"{cad_preview:.1f} SPM" if cad_preview > 0 else "--- SPM"
+
         # Text Lines for Header
         sec = curr_frame / fps if fps > 0 else 0
         info1 = f"{filename} | Frame: {curr_frame}/{total_frames-1} ({sec:.2f}s) | FPS: {fps} | View [V]: {view_mode}"
@@ -167,11 +177,13 @@ def annotate_video(video_path: Path, existing_data: dict = None):
             return f"[{label}]:{val if val is not None else '---'}"
 
         info2 = f"{fmt_mark('1 Start', '1_F_start')}  {fmt_mark('2 Stand', '2_F_stand_end')}  {fmt_mark('3 TurnS', '3_F_turn_start')}  {fmt_mark('4 TurnE', '4_F_turn_end')}  {fmt_mark('5 SitS', '5_F_sit_start')}  {fmt_mark('6 End', '6_F_end')}"
-        info3 = f"Steps[S/X]: {turn_steps} | Rock[R/E]: {inc_rises} | [A/D]: -/+1f | [J/L]: -/+10f | [G]: TurnS | [ENTER]: Save | [N]: Next | [Q]: Menu"
+        info3 = f"TurnSteps [S/X]: {turn_steps} | TotalSteps [T/B]: {total_steps} (Cadence: {cad_preview_str}) | Rock [R/E]: {inc_rises}"
+        info4 = "[A/D]: -/+1f | [J/L]: -/+10f | [K]: Type Counts | [G]: TurnS | [ENTER]: Save | [N]: Next | [Q]: Menu"
 
-        cv2.putText(header, info1, (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 255, 255), 2, cv2.LINE_AA)
-        cv2.putText(header, info2, (12, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (0, 255, 0), 2, cv2.LINE_AA)
-        cv2.putText(header, info3, (12, 92), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (230, 230, 230), 1, cv2.LINE_AA)
+        cv2.putText(header, info1, (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(header, info2, (12, 54), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (0, 255, 0), 2, cv2.LINE_AA)
+        cv2.putText(header, info3, (12, 84), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (255, 200, 50), 2, cv2.LINE_AA)
+        cv2.putText(header, info4, (12, 114), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (220, 220, 220), 1, cv2.LINE_AA)
 
         # Thin separator line
         cv2.line(header, (0, header_h - 1), (canvas_w, header_h - 1), (60, 60, 70), 1)
@@ -223,10 +235,27 @@ def annotate_video(video_path: Path, existing_data: dict = None):
             turn_steps += 1
         elif key == ord("x"):
             turn_steps = max(0, turn_steps - 1)
+        elif key in (ord("t"), ord("T")):
+            total_steps += 1
+        elif key in (ord("b"), ord("B")):
+            total_steps = max(0, total_steps - 1)
         elif key == ord("r"):
             inc_rises += 1
         elif key == ord("e"):
             inc_rises = max(0, inc_rises - 1)
+        elif key in (ord("k"), ord("K")):
+            print(f"\n>>> Direct Count Input for {filename}")
+            print(f"    Current Counts: Total Steps = {total_steps} | Mid-Turn Steps = {turn_steps} | Rocking = {inc_rises}")
+            try:
+                ans_tot = input(f"    Enter Total Ambulation Steps (press Enter to keep {total_steps}): ").strip()
+                if ans_tot:
+                    total_steps = max(0, int(ans_tot))
+                ans_trn = input(f"    Enter Mid-Turn Steps (press Enter to keep {turn_steps}): ").strip()
+                if ans_trn:
+                    turn_steps = max(0, int(ans_trn))
+                print(f"    [Updated] Total Steps = {total_steps} | Mid-Turn Steps = {turn_steps}\n")
+            except ValueError:
+                print("    [Error] Invalid integer entered; retaining existing counts.\n")
         elif key == ord("v"):
             view_mode = "LATERAL" if view_mode == "CORRIDOR" else "CORRIDOR"
         elif key in (ord("g"), ord("G")):
@@ -260,6 +289,10 @@ def annotate_video(video_path: Path, existing_data: dict = None):
             v_in = round(DEFAULT_DISTANCE_M / t_w2, 2) if t_w2 > 0 else 0
             s_rat = round(v_in / v_out, 2) if v_out > 0 else 0
 
+            # Compute true spatiotemporal gait cadence across active ambulation
+            t_gait = round((f_ss - f_st) / fps, 2) if (f_ss > f_st) else 0.0
+            cad_true = round((total_steps / t_gait) * 60.0, 1) if (t_gait > 0 and total_steps > 0) else 0.0
+
             cap.release()
             cv2.destroyWindow(WINDOW_NAME)
             return (
@@ -269,6 +302,7 @@ def annotate_video(video_path: Path, existing_data: dict = None):
                     turn_steps, inc_rises,
                     t_sts, t_w1, t_trn, t_w2, t_sit, t_tot,
                     v_out, v_in, s_rat,
+                    total_steps, cad_true,
                 ],
                 "SAVED",
             )
@@ -296,8 +330,10 @@ def print_menu(video_files: list, existing_records: dict):
             f_ts = rec.get("F_turn_start", "?")
             f_te = rec.get("F_turn_end", "?")
             steps = rec.get("Mid_Turn_Steps_true", "?")
+            tot_st = rec.get("Total_Steps_true", "?")
+            cad = rec.get("Cadence_true (steps/min)", "?")
             view = rec.get("View_Omega", "?")
-            status = f"[Annotated] T_tot: {t_tot}s | Turn: f{f_ts}-f{f_te} | Steps: {steps} | {view}"
+            status = f"[Annotated] T_tot: {t_tot}s | Steps: Turn={steps}, Tot={tot_st} (Cad: {cad} SPM) | {view}"
         else:
             status = "[NOT ANNOTATED]"
         print(f"  [{idx:2d}] {fn:<15} {status}")
@@ -415,7 +451,7 @@ def main():
         if action == "SAVED" and row:
             save_ground_truth_record(OUTPUT_CSV, row)
             print(f"\n[SUCCESS] Saved updated ground truth for {row[0]} to {OUTPUT_CSV.name}")
-            print(f"          T_total: {row[17]}s | STS: {row[12]}s | Turn: {row[14]}s | Steps: {row[10]} | Rocking: {row[11]}")
+            print(f"          T_total: {row[17]}s | STS: {row[12]}s | Turn: {row[14]}s | TurnSteps: {row[10]} | TotSteps: {row[21]} | Cadence: {row[22]} SPM | Rocking: {row[11]}")
         elif action == "NEXT":
             print(f"\n[INFO] Moving to next video in sequence...")
             pending_next = True
@@ -426,4 +462,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()
