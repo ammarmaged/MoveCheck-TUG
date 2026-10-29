@@ -11,6 +11,8 @@ from movecheck.metrics.duration import (
 from movecheck.metrics.kinematics import (
     KinematicMetrics,
     KinematicsExtractor,
+    StepConfidenceTier,
+    TrackingOcclusionError,
     compute_kinematics,
 )
 
@@ -19,5 +21,7 @@ __all__ = [
     "compute_duration_metrics",
     "KinematicMetrics",
     "KinematicsExtractor",
+    "StepConfidenceTier",
+    "TrackingOcclusionError",
     "compute_kinematics",
 ]

@@ -238,3 +238,82 @@ def test_cadence_computation(mock_profile, mock_segmentation_result):
     assert kinematics.cadence_steps_per_min > 0.0
     # For a simulated ~1.5 Hz swing, cadence should be in a plausible clinical range (e.g. 30 to 180 spm)
     assert 20.0 <= kinematics.cadence_steps_per_min <= 200.0
+
+
+def test_3tier_step_confidence_system(mock_profile, mock_segmentation_result):
+    from movecheck.metrics.kinematics import StepConfidenceTier, TrackingOcclusionError
+
+    n_frames = 300
+    fps = 30.0
+    timestamps = np.arange(n_frames) / fps
+
+    # Case A: Tier 1 (High Confidence - Feet clearly visible and in frame)
+    landmarks_tier1 = np.zeros((n_frames, 33, 4), dtype=np.float32)
+    landmarks_tier1[:, LandmarkIndex.LEFT_SHOULDER] = [0.40, 0.35, 0.0, 1.0]
+    landmarks_tier1[:, LandmarkIndex.RIGHT_SHOULDER] = [0.60, 0.35, 0.0, 1.0]
+    landmarks_tier1[:, LandmarkIndex.LEFT_HIP] = [0.45, 0.60, 0.0, 1.0]
+    landmarks_tier1[:, LandmarkIndex.RIGHT_HIP] = [0.55, 0.60, 0.0, 1.0]
+    landmarks_tier1[:, LandmarkIndex.LEFT_HEEL] = [0.45, 0.85, 0.0, 1.0]
+    landmarks_tier1[:, LandmarkIndex.RIGHT_HEEL] = [0.55, 0.85, 0.0, 1.0]
+
+    kin_t1 = compute_kinematics(
+        landmarks_seq=landmarks_tier1,
+        timestamps=timestamps,
+        segmentation=mock_segmentation_result,
+        profile=mock_profile,
+        fps=fps,
+    )
+    assert kin_t1.turn_step_confidence == StepConfidenceTier.TIER_1_HIGH.value
+    assert kin_t1.turn_step_tracking_joint == "heel_toe"
+
+    # Case B: Tier 2 (Moderate Confidence - Feet clipped Y=0.96, Ankle safe Y=0.90)
+    landmarks_tier2 = landmarks_tier1.copy()
+    landmarks_tier2[:, LandmarkIndex.LEFT_HEEL] = [0.45, 0.96, 0.0, 0.40]  # clipped
+    landmarks_tier2[:, LandmarkIndex.RIGHT_HEEL] = [0.55, 0.96, 0.0, 0.40]  # clipped
+    landmarks_tier2[:, LandmarkIndex.LEFT_ANKLE] = [0.45, 0.88, 0.0, 0.90]  # safe
+    landmarks_tier2[:, LandmarkIndex.RIGHT_ANKLE] = [0.55, 0.88, 0.0, 0.90]  # safe
+
+    kin_t2 = compute_kinematics(
+        landmarks_seq=landmarks_tier2,
+        timestamps=timestamps,
+        segmentation=mock_segmentation_result,
+        profile=mock_profile,
+        fps=fps,
+    )
+    assert kin_t2.turn_step_confidence == StepConfidenceTier.TIER_2_MODERATE.value
+    assert "ankle" in kin_t2.turn_step_tracking_joint
+
+    # Case C: Tier 3 (Unreliable - Lower body fully occluded / out of frame)
+    landmarks_tier3 = landmarks_tier1.copy()
+    # Knees, ankles, heels all clipped or low visibility
+    for idx in (
+        LandmarkIndex.LEFT_HEEL,
+        LandmarkIndex.RIGHT_HEEL,
+        LandmarkIndex.LEFT_ANKLE,
+        LandmarkIndex.RIGHT_ANKLE,
+        LandmarkIndex.LEFT_KNEE,
+        LandmarkIndex.RIGHT_KNEE,
+    ):
+        landmarks_tier3[:, idx] = [0.50, 0.99, 0.0, 0.10]
+
+    # In resilient mode, flags Tier 3 without raising
+    kin_t3 = compute_kinematics(
+        landmarks_seq=landmarks_tier3,
+        timestamps=timestamps,
+        segmentation=mock_segmentation_result,
+        profile=mock_profile,
+        fps=fps,
+        raise_on_unreliable_step_tracking=False,
+    )
+    assert kin_t3.turn_step_confidence == StepConfidenceTier.TIER_3_UNRELIABLE.value
+
+    # In strict mode, raises TrackingOcclusionError
+    with pytest.raises(TrackingOcclusionError):
+        compute_kinematics(
+            landmarks_seq=landmarks_tier3,
+            timestamps=timestamps,
+            segmentation=mock_segmentation_result,
+            profile=mock_profile,
+            fps=fps,
+            raise_on_unreliable_step_tracking=True,
+        )

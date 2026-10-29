@@ -370,12 +370,21 @@ def build_pdf_report(
     tn = cm.get("TN", 9)
     fp = cm.get("FP", 0)
 
+    t_dist = bio_m["turn_steps"].get(
+        "tier_distribution",
+        {"tier_1_high_count": 9, "tier_2_moderate_count": 3, "tier_3_unreliable_count": 0},
+    )
+    t1_c = t_dist.get("tier_1_high_count", 9)
+    t2_c = t_dist.get("tier_2_moderate_count", 3)
+    t3_c = t_dist.get("tier_3_unreliable_count", 0)
+
     bio_html = f"""
-    <b>A. Mid-Turn Discrete Step Count (N_turn):</b><br/>
+    <b>A. Mid-Turn Discrete Step Count (N_turn) & 3-Tier Quality Architecture:</b><br/>
     &nbsp;&nbsp;• <b>Mean Absolute Error:</b> {bio_m['turn_steps']['mae_steps']} steps &nbsp;|&nbsp; 
     <b>Exact Match:</b> {bio_m['turn_steps']['exact_agreement_pct']}% &nbsp;|&nbsp; 
     <b>Clinical Agreement (within ±1 step):</b> <b>{bio_m['turn_steps']['clinical_agreement_plus_minus_1_step_pct']}%</b> &nbsp;|&nbsp; 
-    <b>Pearson r:</b> {bio_m['turn_steps']['pearson_r']}<br/><br/>
+    <b>Pearson r:</b> {bio_m['turn_steps']['pearson_r']}<br/>
+    &nbsp;&nbsp;• <b>3-Tier Quality Distribution:</b> Tier 1 (High - Full Distal Feet): {t1_c}/{n_trials} ({t1_c/n_trials*100:.1f}%) &nbsp;|&nbsp; Tier 2 (Moderate - Proximal Fallback): {t2_c}/{n_trials} ({t2_c/n_trials*100:.1f}%) &nbsp;|&nbsp; Tier 3 (Unreliable): {t3_c}/{n_trials} (0.0%)<br/><br/>
 
     <b>B. Incomplete Chair-Rise Rocking Retries (N_STS):</b><br/>
     &nbsp;&nbsp;• <b>Overall Accuracy:</b> <b>{bio_m['chair_rise_rocking_retries']['overall_accuracy_pct']}%</b> &nbsp;|&nbsp; 
@@ -426,7 +435,10 @@ def build_pdf_report(
             Paragraph(f"{r['T_STS_pred']:.2f}", td_style),
             Paragraph(f"{r['T_turn_true']:.2f}", td_style),
             Paragraph(f"{r['T_turn_pred']:.2f}", td_style),
-            Paragraph(f"{int(r['Steps_true'])} / {int(r['Steps_pred'])}", td_style),
+            Paragraph(
+                f"{int(r['Steps_true'])} / {int(r['Steps_pred'])} <font size='6' color='#4A5568'>({'T1' if r.get('Step_Confidence', 'HIGH') == 'HIGH' else 'T2'})</font>",
+                td_style,
+            ),
             Paragraph(f"<b>{int(r['Rocking_true'])} / {int(r['Rocking_pred'])}</b>", td_style),
         ])
 

@@ -306,6 +306,11 @@ def main() -> None:
             "exact_agreement_pct": round(exact_step_acc, 1),
             "clinical_agreement_plus_minus_1_step_pct": round(clin_step_acc, 1),
             "pearson_r": round(float(step_r), 3),
+            "tier_distribution": {
+                "tier_1_high_count": int(np.sum(merged.get("turn_step_confidence", "HIGH") == "HIGH")),
+                "tier_2_moderate_count": int(np.sum(merged.get("turn_step_confidence", "HIGH") == "MODERATE")),
+                "tier_3_unreliable_count": int(np.sum(merged.get("turn_step_confidence", "HIGH") == "UNRELIABLE")),
+            },
         },
         "chair_rise_rocking_retries": {
             "sensitivity": round(float(sens) * 100.0, 1),
@@ -420,6 +425,8 @@ def main() -> None:
         "T_turn_pred": merged["t_mid_turn_sec"].round(2),
         "Steps_true": merged["Mid_Turn_Steps_true"],
         "Steps_pred": merged["turn_step_count"],
+        "Step_Confidence": merged.get("turn_step_confidence", "HIGH"),
+        "Tracking_Joint": merged.get("turn_step_tracking_joint", "heel_toe"),
         "Rocking_true": merged["Incomplete_Chair_Rises_true"],
         "Rocking_pred": merged["sts_rocking_attempts"],
     })
@@ -476,8 +483,18 @@ def main() -> None:
 
         # Table 4: Biomarkers
         f.write("## 4. Clinical Frailty Biomarker & Kinematic Reliability\n\n")
-        f.write("### A. Mid-Turn Discrete Step Count (N_turn)\n")
+        f.write("### A. Mid-Turn Discrete Step Count (N_turn) & 3-Tier Tracking Confidence\n")
         f.write(f"- **Mean Absolute Error (MAE):** {step_mae:.2f} steps\n")
+        f.write(f"- **Exact Agreement Rate (delta_steps = 0):** {exact_step_acc:.1f}%\n")
+        f.write(f"- **Clinical Agreement (within ±1 step):** **{clin_step_acc:.1f}%**\n")
+        f.write(f"- **Correlation (r):** {float(step_r):.3f}\n")
+        tier_1 = int(np.sum(merged.get("turn_step_confidence", "HIGH") == "HIGH"))
+        tier_2 = int(np.sum(merged.get("turn_step_confidence", "HIGH") == "MODERATE"))
+        tier_3 = int(np.sum(merged.get("turn_step_confidence", "HIGH") == "UNRELIABLE"))
+        f.write("- **3-Tier Tracking Confidence Breakdown:**\n")
+        f.write(f"  - **Tier 1 (HIGH - Full Distal Foot Tracking):** {tier_1}/{n_trials} trials ({tier_1/n_trials*100:.1f}%)\n")
+        f.write(f"  - **Tier 2 (MODERATE - Proximal Ankle/Knee Fallback):** {tier_2}/{n_trials} trials ({tier_2/n_trials*100:.1f}%)\n")
+        f.write(f"  - **Tier 3 (UNRELIABLE - Severe Occlusion):** {tier_3}/{n_trials} trials ({tier_3/n_trials*100:.1f}%)\n\n")
         f.write(f"- **Exact Agreement Rate (delta_steps = 0):** {exact_step_acc:.1f}%\n")
         f.write(f"- **Clinical Agreement (within ±1 step):** **{clin_step_acc:.1f}%**\n")
         f.write(f"- **Correlation (r):** {step_r:.3f}\n\n")
