@@ -18,7 +18,7 @@ from movecheck.capture.video_reader import VideoReader
 from movecheck.metrics.duration import DurationMetrics, compute_duration_metrics
 from movecheck.metrics.kinematics import KinematicMetrics, compute_kinematics
 from movecheck.pose.pose_tracker import PoseTracker
-from movecheck.segmentation.base_segmenter import SegmentationResult
+from movecheck.segmentation.base_segmenter import SegmentationResult, TUGPhase
 from movecheck.segmentation.corridor_segmenter import CorridorSegmenter
 from movecheck.segmentation.lateral_segmenter import LateralSegmenter
 from movecheck.visualization.overlay import render_annotated_video
@@ -69,6 +69,21 @@ class TUGTrialResult:
         # Merge duration and kinematics
         data.update(self.durations.as_dict())
         data.update(self.kinematics.as_dict())
+
+        # Subtask transition frame boundaries for granular event validation
+        phases = self.segmentation.phases
+        sts_p = phases.get(TUGPhase.SIT_TO_STAND)
+        turn_p = phases.get(TUGPhase.MID_TURN)
+        sit_p = phases.get(TUGPhase.TURN_AND_SIT)
+
+        data.update({
+            "f_start": self.durations.start_frame,
+            "f_stand_end": sts_p.end_frame if sts_p else None,
+            "f_turn_start": turn_p.start_frame if turn_p else None,
+            "f_turn_end": turn_p.end_frame if turn_p else None,
+            "f_sit_start": sit_p.start_frame if sit_p else None,
+            "f_end": self.durations.end_frame,
+        })
         return data
 
     def summary(self) -> str:
