@@ -181,8 +181,8 @@ def test_lateral_segmenter_sts_rocking_attempts_counter(mock_lateral_profile):
     assert result.final_rise_frame >= 65, "Final rise frame should be at true rise"
 
 
-def test_lateral_segmenter_safety_watchdog_freeze(mock_lateral_profile):
-    """Verify that severe freezing (>5s with zero translation) triggers ABORTED_OR_ASSISTED."""
+def test_lateral_segmenter_dwell_does_not_abort(mock_lateral_profile):
+    """Verify that motor hesitation / standing dwell does NOT abort the trial (clinical continuity)."""
     fps = 30.0
     n_frames = 300
     timestamps = np.arange(n_frames) / fps
@@ -200,19 +200,19 @@ def test_lateral_segmenter_safety_watchdog_freeze(mock_lateral_profile):
     for f in range(50, n_frames):
         landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.40
         landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.40
-        # Subject freezes completely upright with 0 translation for the rest of 250 frames (>8s)
+        # Subject dwells upright with 0 translation for remaining frames
 
     segmenter = LateralSegmenter(
         mock_lateral_profile,
         fps=fps,
         debounce_frames=5,
-        watchdog_freeze_seconds=3.0,
     )
     result = segmenter.segment(landmarks, timestamps)
 
-    assert result.aborted_or_assisted is True
-    assert "Freezing of gait" in str(result.abort_reason)
-    assert TUGPhase.ABORTED_OR_ASSISTED in result.phases
+    assert result.aborted_or_assisted is False
+    assert result.abort_reason is None
+    assert TUGPhase.ABORTED_OR_ASSISTED not in result.phases
+    assert TUGPhase.WALK_OUT in result.phases
 
 
 def test_corridor_segmenter_sts_rocking_attempts_counter(mock_corridor_profile):
@@ -250,8 +250,8 @@ def test_corridor_segmenter_sts_rocking_attempts_counter(mock_corridor_profile):
     assert result.final_rise_frame >= 60, "Final rise frame should be at true rise"
 
 
-def test_corridor_segmenter_safety_watchdog_freeze(mock_corridor_profile):
-    """Verify that severe freezing (>5s with zero translation/scale change) triggers ABORTED_OR_ASSISTED."""
+def test_corridor_segmenter_dwell_does_not_abort(mock_corridor_profile):
+    """Verify that motor hesitation / standing dwell does NOT abort the trial (clinical continuity)."""
     fps = 30.0
     n_frames = 300
     timestamps = np.arange(n_frames) / fps
@@ -269,16 +269,16 @@ def test_corridor_segmenter_safety_watchdog_freeze(mock_corridor_profile):
     for f in range(50, n_frames):
         landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.35
         landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.35
-        # Subject freezes completely upright with 0 scale expansion for remaining frames
+        # Subject dwells upright with 0 scale expansion for remaining frames
 
     segmenter = CorridorSegmenter(
         mock_corridor_profile,
         fps=fps,
         debounce_frames=5,
-        watchdog_freeze_seconds=3.0,
     )
     result = segmenter.segment(landmarks, timestamps)
 
-    assert result.aborted_or_assisted is True
-    assert "Freezing of gait" in str(result.abort_reason)
-    assert TUGPhase.ABORTED_OR_ASSISTED in result.phases
+    assert result.aborted_or_assisted is False
+    assert result.abort_reason is None
+    assert TUGPhase.ABORTED_OR_ASSISTED not in result.phases
+    assert TUGPhase.WALK_OUT in result.phases

@@ -37,11 +37,10 @@ class LateralSegmenter(BaseSegmenter):
         fps: float,
         debounce_frames: int = 5,
         completion_debounce_frames: int = 15,
-        watchdog_freeze_seconds: float = 5.0,
+        watchdog_freeze_seconds: Optional[float] = None,
     ) -> None:
         super().__init__(profile, fps, debounce_frames)
         self.completion_debounce = completion_debounce_frames
-        self.watchdog_freeze_frames = int(watchdog_freeze_seconds * self.fps)
 
     def segment(
         self,
@@ -251,29 +250,11 @@ class LateralSegmenter(BaseSegmenter):
         total_travel_distance = abs(cone_x - base_x)
 
         # -------------------------------------------------------------
-        # SAFETY WATCHDOG: Dwell-time freezing & stumble monitoring
+        # Safety & Abort Monitoring (Completed Trials)
         # -------------------------------------------------------------
         aborted = False
         abort_reason = None
         abort_frame = None
-
-        # Check if subject froze (> watchdog_freeze_seconds dwell time with no translation during ambulation)
-        if (n_frames - stand_frame) >= self.watchdog_freeze_frames:
-            excursion_after_stand = float(np.max(np.abs(hip_x[stand_frame:] - hip_x[stand_frame])))
-            if excursion_after_stand < 0.10 * l_torso:
-                aborted = True
-                abort_reason = "Safety Watchdog: Freezing of gait detected (>5.0s dwell time during outbound walk)."
-                abort_frame = stand_frame + self.watchdog_freeze_frames
-            else:
-                window_size = self.watchdog_freeze_frames
-                for wf in range(stand_frame, n_frames - window_size + 1, max(1, int(0.5 * self.fps))):
-                    sub_vx = np.abs(vel_x[wf : wf + window_size])
-                    sub_range = float(np.max(hip_x[wf : wf + window_size]) - np.min(hip_x[wf : wf + window_size]))
-                    if np.mean(sub_vx) < 0.005 and sub_range < 0.05 * l_torso:
-                        aborted = True
-                        abort_reason = "Safety Watchdog: Freezing of gait detected (>5.0s dwell time during outbound walk)."
-                        abort_frame = wf + window_size
-                        break
 
         # -------------------------------------------------------------
         # STATE 4: Walk-Back -> STATE 5: Stand-to-Sit Transition
