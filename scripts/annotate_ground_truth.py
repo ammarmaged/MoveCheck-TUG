@@ -75,6 +75,9 @@ def annotate_video(video_path: Path, existing_data: dict = None):
         print(f"Error: Unable to open video {video_path}")
         return None, "BACK"
 
+    # Enable automatic container orientation (e.g. smartphone portrait rotation metadata)
+    cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+
     fps = round(cap.get(cv2.CAP_PROP_FPS), 2)
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     filename = video_path.name

@@ -215,8 +215,8 @@ def build_pdf_report(
         pagesize=A4,
         leftMargin=40,
         rightMargin=40,
-        topMargin=50,
-        bottomMargin=50,
+        topMargin=40,
+        bottomMargin=40,
     )
 
     styles = getSampleStyleSheet()
@@ -226,44 +226,44 @@ def build_pdf_report(
         "DocTitle",
         parent=styles["Heading1"],
         fontName="Helvetica-Bold",
-        fontSize=20,
-        leading=24,
+        fontSize=18,
+        leading=22,
         textColor=colors.HexColor("#1A365D"),
-        spaceAfter=6,
+        spaceAfter=4,
     )
     subtitle_style = ParagraphStyle(
         "DocSubtitle",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=10,
-        leading=14,
+        fontSize=9,
+        leading=13,
         textColor=colors.HexColor("#4A5568"),
-        spaceAfter=14,
+        spaceAfter=8,
     )
     h1_style = ParagraphStyle(
         "SectionH1",
         parent=styles["Heading2"],
         fontName="Helvetica-Bold",
-        fontSize=12,
-        leading=16,
+        fontSize=11,
+        leading=15,
         textColor=colors.HexColor("#2B6CB0"),
-        spaceBefore=12,
-        spaceAfter=6,
+        spaceBefore=8,
+        spaceAfter=4,
     )
     body_style = ParagraphStyle(
         "BodyDark",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=8.5,
-        leading=12,
+        fontSize=8,
+        leading=11,
         textColor=colors.HexColor("#2D3748"),
     )
     th_style = ParagraphStyle(
         "TableHead",
         parent=styles["Normal"],
         fontName="Helvetica-Bold",
-        fontSize=7.5,
-        leading=9.5,
+        fontSize=7,
+        leading=9,
         alignment=1,  # Center
         textColor=colors.white,
     )
@@ -271,8 +271,8 @@ def build_pdf_report(
         "TableBody",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=7.5,
-        leading=9.5,
+        fontSize=7,
+        leading=9,
         alignment=1,  # Center
         textColor=colors.HexColor("#1A202C"),
     )
@@ -302,51 +302,80 @@ def build_pdf_report(
             subtitle_style,
         )
     )
-    story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#2B6CB0"), spaceAfter=10))
+    story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#2B6CB0"), spaceAfter=6))
 
     # Executive Summary Card Box (Dynamically Populated)
-    summary_data = [
-        [
-            Paragraph(
-                f"<b>Total Duration MAE</b><br/><font size=14 color='#2B6CB0'><b>{dur_summary['mae_sec']:.2f} s</b></font><br/><font size=7 color='#718096'>RMSE: {dur_summary['rmse_sec']:.2f} s ({dur_summary['pct_error']:.1f}% Rel. Err)</font>",
-                td_style,
-            ),
-            Paragraph(
-                f"<b>Total Duration Correlation</b><br/><font size=14 color='#2B6CB0'><b>ICC = {dur_summary['icc']:.3f}</b></font><br/><font size=7 color='#718096'>Pearson r = {dur_summary['pearson_r']:.3f}</font>",
-                td_style,
-            ),
-            Paragraph(
-                f"<b>Rocking Retry Detection</b><br/><font size=14 color='#2B6CB0'><b>{rock_bio['overall_accuracy_pct']:.1f}% Acc</b></font><br/><font size=7 color='#718096'>Sens: {rock_bio['sensitivity']:.0f}% | Spec: {rock_bio['specificity']:.0f}%</font>",
-                td_style,
-            ),
-            Paragraph(
-                f"<b>Viewpoint Routing</b><br/><font size=14 color='#2B6CB0'><b>{vp_bio['accuracy_pct']:.1f}% Acc</b></font><br/><font size=7 color='#718096'>{vp_bio['total_evaluated']}/{n_trials} Trials Exact Match</font>",
-                td_style,
-            ),
+    if "cadence" in metrics["clinical_biomarkers"]:
+        cad_m = metrics["clinical_biomarkers"]["cadence"]
+        summary_data = [
+            [
+                Paragraph(
+                    f"<b>Total Duration MAE</b><br/><font size=13 color='#2B6CB0'><b>{dur_summary['mae_sec']:.2f} s</b></font><br/><font size=6.5 color='#718096'>RMSE: {dur_summary['rmse_sec']:.2f} s ({dur_summary['pct_error']:.1f}% Err)</font>",
+                    td_style,
+                ),
+                Paragraph(
+                    f"<b>Duration Reliability</b><br/><font size=13 color='#2B6CB0'><b>ICC = {dur_summary['icc']:.3f}</b></font><br/><font size=6.5 color='#718096'>Pearson r = {dur_summary['pearson_r']:.3f}</font>",
+                    td_style,
+                ),
+                Paragraph(
+                    f"<b>Gait Cadence MAE</b><br/><font size=13 color='#2B6CB0'><b>{cad_m['cadence_mae_spm']:.1f} SPM</b></font><br/><font size=6.5 color='#718096'>r = {cad_m['pearson_r']:.3f} (Err: {cad_m['pct_error']:.1f}%)</font>",
+                    td_style,
+                ),
+                Paragraph(
+                    f"<b>Rocking Retry Acc</b><br/><font size=13 color='#2B6CB0'><b>{rock_bio['overall_accuracy_pct']:.1f}% Acc</b></font><br/><font size=6.5 color='#718096'>Sens: {rock_bio['sensitivity']:.0f}% | Spec: {rock_bio['specificity']:.0f}%</font>",
+                    td_style,
+                ),
+                Paragraph(
+                    f"<b>Viewpoint Routing</b><br/><font size=13 color='#2B6CB0'><b>{vp_bio['accuracy_pct']:.1f}% Acc</b></font><br/><font size=6.5 color='#718096'>{vp_bio['total_evaluated']}/{n_trials} Trials Exact Match</font>",
+                    td_style,
+                ),
+            ]
         ]
-    ]
-    summary_table = Table(summary_data, colWidths=[128, 128, 128, 128])
+        summary_table = Table(summary_data, colWidths=[102, 102, 103, 102, 103])
+    else:
+        summary_data = [
+            [
+                Paragraph(
+                    f"<b>Total Duration MAE</b><br/><font size=13 color='#2B6CB0'><b>{dur_summary['mae_sec']:.2f} s</b></font><br/><font size=7 color='#718096'>RMSE: {dur_summary['rmse_sec']:.2f} s ({dur_summary['pct_error']:.1f}% Err)</font>",
+                    td_style,
+                ),
+                Paragraph(
+                    f"<b>Total Duration Correlation</b><br/><font size=13 color='#2B6CB0'><b>ICC = {dur_summary['icc']:.3f}</b></font><br/><font size=7 color='#718096'>Pearson r = {dur_summary['pearson_r']:.3f}</font>",
+                    td_style,
+                ),
+                Paragraph(
+                    f"<b>Rocking Retry Detection</b><br/><font size=13 color='#2B6CB0'><b>{rock_bio['overall_accuracy_pct']:.1f}% Acc</b></font><br/><font size=7 color='#718096'>Sens: {rock_bio['sensitivity']:.0f}% | Spec: {rock_bio['specificity']:.0f}%</font>",
+                    td_style,
+                ),
+                Paragraph(
+                    f"<b>Viewpoint Routing</b><br/><font size=13 color='#2B6CB0'><b>{vp_bio['accuracy_pct']:.1f}% Acc</b></font><br/><font size=7 color='#718096'>{vp_bio['total_evaluated']}/{n_trials} Trials Exact Match</font>",
+                    td_style,
+                ),
+            ]
+        ]
+        summary_table = Table(summary_data, colWidths=[128, 128, 128, 128])
+
     summary_table.setStyle(
         TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F7FAFC")),
             ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#CBD5E0")),
             ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
-            ("TOPPADDING", (0, 0), (-1, -1), 6),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ])
     )
     story.append(summary_table)
-    story.append(Spacer(1, 12))
+    story.append(Spacer(1, 8))
 
     # SECTION 1: TEMPORAL DURATION ACCURACY
-    story.append(Paragraph("1. Temporal Duration Accuracy (MoveCheck-TUG vs. Ground Truth)", h1_style))
+    story.append(Paragraph("1. Temporal Duration & Gait Spatiotemporal Accuracy (MoveCheck-TUG vs. Ground Truth)", h1_style))
     dur_rows = [
         [
-            Paragraph("<b>Subtask Parameter</b>", th_style),
+            Paragraph("<b>Subtask / Gait Parameter</b>", th_style),
             Paragraph("<b>Ground Truth<br/>(Mean ± SD)</b>", th_style),
             Paragraph("<b>MoveCheck-TUG<br/>(Mean ± SD)</b>", th_style),
-            Paragraph("<b>MAE (s)</b>", th_style),
-            Paragraph("<b>RMSE (s)</b>", th_style),
+            Paragraph("<b>MAE</b>", th_style),
+            Paragraph("<b>RMSE</b>", th_style),
             Paragraph("<b>Rel. Err</b>", th_style),
             Paragraph("<b>Pearson <i>r</i></b>", th_style),
             Paragraph("<b>ICC(2,1)</b>", th_style),
@@ -367,6 +396,20 @@ def build_pdf_report(
             Paragraph(f"{item['bias_sec']:+.2f} s {item['loa_95']}", td_style),
         ])
 
+    if "cadence" in metrics["clinical_biomarkers"]:
+        cad_m = metrics["clinical_biomarkers"]["cadence"]
+        dur_rows.append([
+            Paragraph("<b>Gait Cadence (CAD)</b>", td_left),
+            Paragraph(f"{cad_m['gt_mean_sd']} spm", td_style),
+            Paragraph(f"{cad_m['pred_mean_sd']} spm", td_style),
+            Paragraph(f"<b>{cad_m['cadence_mae_spm']:.1f} spm</b>", td_style),
+            Paragraph(f"{cad_m['cadence_rmse_spm']:.1f} spm", td_style),
+            Paragraph(f"{cad_m['pct_error']:.1f}%", td_style),
+            Paragraph(f"{cad_m['pearson_r']:.3f}", td_style),
+            Paragraph(f"<b>{cad_m.get('icc', 0):.3f}</b>", td_style),
+            Paragraph(f"{cad_m['bias_spm']:+.1f} spm {cad_m['loa_95']}", td_style),
+        ])
+
     dur_table = Table(
         dur_rows,
         colWidths=[105, 55, 55, 42, 42, 40, 42, 42, 89],
@@ -377,12 +420,12 @@ def build_pdf_report(
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7FAFC")]),
-            ("TOPPADDING", (0, 0), (-1, -1), 4),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
         ])
     )
     story.append(dur_table)
-    story.append(Spacer(1, 12))
+    story.append(Spacer(1, 8))
 
     # SECTION 2: SUBTASK BOUNDARY SHIFT PRECISION
     story.append(Paragraph("2. Subtask Transition Event Boundary Shift Precision", h1_style))
@@ -417,12 +460,12 @@ def build_pdf_report(
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7FAFC")]),
-            ("TOPPADDING", (0, 0), (-1, -1), 4),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
         ])
     )
     story.append(event_table)
-    story.append(Spacer(1, 12))
+    story.append(Spacer(1, 8))
 
     # SECTION 3: FRAME-LEVEL SEGMENTATION METRICS
     story.append(Paragraph("3. Frame-by-Frame Multi-Class Phase Segmentation Metrics", h1_style))
@@ -465,12 +508,12 @@ def build_pdf_report(
             ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
             ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F7FAFC")]),
             ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#EDF2F7")),
-            ("TOPPADDING", (0, 0), (-1, -1), 4),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
         ])
     )
     story.append(phase_table)
-    story.append(Spacer(1, 14))
+    story.append(Spacer(1, 8))
 
     # Page Break for Biomarkers & Per-Video Breakdown
     story.append(PageBreak())
@@ -521,9 +564,10 @@ def build_pdf_report(
     <b>D. Spatiotemporal Gait Cadence (CAD):</b><br/>
     &nbsp;&nbsp;• <b>Mean Absolute Error:</b> {cad['cadence_mae_spm']:.2f} SPM &nbsp;|&nbsp; 
     <b>RMSE:</b> {cad['cadence_rmse_spm']:.2f} SPM &nbsp;|&nbsp; 
-    <b>Percentage Error:</b> {cad['pct_error']:.1f}% &nbsp;|&nbsp; 
-    <b>Pearson r:</b> {cad['pearson_r']:.3f} &nbsp;|&nbsp; 
-    <b>Mean Bias:</b> {cad['bias_spm']:.2f} SPM (95% LoA: {cad['loa_95']})<br/><br/>
+    <b>Percentage Error:</b> {cad['pct_error']:.1f}%<br/>
+    &nbsp;&nbsp;• <b>Pearson r:</b> {cad['pearson_r']:.3f} &nbsp;|&nbsp; 
+    <b>ICC(2,1):</b> <b>{cad.get('icc', 0):.3f}</b> &nbsp;|&nbsp; 
+    <b>Mean Bias:</b> {cad['bias_spm']:+.2f} SPM (95% LoA: {cad['loa_95']})<br/><br/>
     """
 
     vp_letter = "E" if "cadence" in bio_m else "D"
@@ -532,7 +576,7 @@ def build_pdf_report(
     &nbsp;&nbsp;• <b>Classification Accuracy:</b> <b>{bio_m['viewpoint_classification']['accuracy_pct']}%</b> ({bio_m['viewpoint_classification']['total_evaluated']}/{n_trials} trials accurately routed to Lateral vs. Corridor).
     """
     story.append(Paragraph(bio_html, body_style))
-    story.append(Spacer(1, 14))
+    story.append(Spacer(1, 8))
 
     # SECTION 5: TRIAL-BY-TRIAL COMPARISON TABLE
     story.append(Paragraph("5. Complete Per-Trial Breakdown (MoveCheck-TUG vs. Ground Truth)", h1_style))
@@ -549,6 +593,7 @@ def build_pdf_report(
             Paragraph("<b>Turn True</b>", th_style),
             Paragraph("<b>Turn Pred</b>", th_style),
             Paragraph("<b>Steps T/P</b>", th_style),
+            Paragraph("<b>Cad T/P</b>", th_style),
             Paragraph("<b>Rock T/P</b>", th_style),
         ]
     ]
@@ -571,6 +616,10 @@ def build_pdf_report(
         rock_true_str = _safe_int(r.get("Rocking_true"))
         rock_pred_str = _safe_int(r.get("Rocking_pred"))
 
+        cad_true_str = _safe_float(r.get("Cadence_true"), fmt="{:.0f}")
+        cad_pred_str = _safe_float(r.get("Cadence_pred"), fmt="{:.0f}")
+        cad_str = f"{cad_true_str} / {cad_pred_str}" if cad_true_str != "-" else f"— / {cad_pred_str}"
+
         comp_rows.append([
             Paragraph(f"<b>{r.get('Video', '')}</b>", td_left),
             Paragraph(f"{str(r.get('View', '')).capitalize()}", td_style),
@@ -582,15 +631,16 @@ def build_pdf_report(
             Paragraph(_safe_float(r.get("T_turn_true")), td_style),
             Paragraph(_safe_float(r.get("T_turn_pred")), td_style),
             Paragraph(
-                f"{steps_true_str} / {steps_pred_str} <font size='6' color='#4A5568'>({tier_code})</font>",
+                f"{steps_true_str} / {steps_pred_str} <font size='5.5' color='#4A5568'>({tier_code})</font>",
                 td_style,
             ),
+            Paragraph(f"<b>{cad_str}</b>", td_style),
             Paragraph(f"<b>{rock_true_str} / {rock_pred_str}</b>", td_style),
         ])
 
     comp_table = Table(
         comp_rows,
-        colWidths=[65, 42, 45, 45, 42, 42, 42, 45, 45, 50, 49],
+        colWidths=[58, 38, 40, 40, 36, 38, 38, 38, 38, 50, 48, 42],
     )
     comp_table.setStyle(
         TableStyle([
@@ -598,12 +648,12 @@ def build_pdf_report(
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7FAFC")]),
-            ("TOPPADDING", (0, 0), (-1, -1), 3.5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
         ])
     )
     story.append(comp_table)
-    story.append(Spacer(1, 14))
+    story.append(Spacer(1, 8))
 
     # Clinical Disclaimer Box
     disclaimer_text = (
@@ -842,15 +892,19 @@ def main() -> None:
         cad_mae = float(np.mean(np.abs(cad_diff)))
         cad_rmse = float(np.sqrt(np.mean(cad_diff ** 2)))
         cad_r, _ = stats.pearsonr(cad_true, cad_pred) if n_cad > 1 else (1.0, 0.0)
+        cad_icc = calculate_icc(cad_true, cad_pred)
         cad_pct = float(np.mean(np.abs(cad_diff) / cad_true) * 100.0)
         cad_bias = float(np.mean(cad_diff))
         cad_sd = float(np.std(cad_diff, ddof=1)) if n_cad > 1 else 0.0
 
         cad_summary = {
             "annotated_trials": n_cad,
+            "gt_mean_sd": f"{np.mean(cad_true):.1f} ± {np.std(cad_true, ddof=1):.1f}",
+            "pred_mean_sd": f"{np.mean(cad_pred):.1f} ± {np.std(cad_pred, ddof=1):.1f}",
             "cadence_mae_spm": round(cad_mae, 2),
             "cadence_rmse_spm": round(cad_rmse, 2),
             "pearson_r": round(float(cad_r), 3),
+            "icc": round(float(cad_icc), 3),
             "pct_error": round(cad_pct, 1),
             "bias_spm": round(cad_bias, 2),
             "loa_95": f"[{cad_bias - 1.96*cad_sd:.2f}, {cad_bias + 1.96*cad_sd:.2f}]",
@@ -1025,12 +1079,19 @@ def main() -> None:
         f.write(f"**Evaluation Cohort:** {n_trials} trials across standard $3\\text{{-meter}}$ Timed Up and Go protocols.\n")
         f.write(f"**Viewpoint Distribution:** {sum(merged['viewpoint_mode'] == 'corridor')} Frontal Corridor vs. {sum(merged['viewpoint_mode'] == 'lateral')} Lateral Profile.\n\n")
 
-        # Table 1: Durations
-        f.write("## 1. Temporal Duration Accuracy (Benchmark vs. Visual Ground Truth)\n\n")
-        f.write("| Subtask Parameter | Ground Truth (Mean ± SD) | MoveCheck-TUG (Mean ± SD) | MAE (s) | RMSE (s) | Relative Error (%) | Pearson *r* | ICC(2,1) | Bland-Altman Bias [95% LoA] |\n")
+        # Table 1: Durations & Spatiotemporal Accuracy
+        f.write("## 1. Temporal Duration & Gait Spatiotemporal Accuracy (Benchmark vs. Visual Ground Truth)\n\n")
+        f.write("| Subtask / Spatiotemporal Parameter | Ground Truth (Mean ± SD) | MoveCheck-TUG (Mean ± SD) | MAE | RMSE | Relative Error (%) | Pearson *r* | ICC(2,1) | Bland-Altman Bias [95% LoA] |\n")
         f.write("|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|\n")
         for row in duration_stats:
             f.write(f"| **{row['parameter']}** | {row['gt_mean_sd']} | {row['pred_mean_sd']} | {row['mae_sec']:.2f} s | {row['rmse_sec']:.2f} s | {row['pct_error']:.1f}% | {row['pearson_r']:.3f} | **{row['icc']:.3f}** | {row['bias_sec']:+.2f} s {row['loa_95']} |\n")
+        if cad_summary:
+            f.write(
+                f"| **Gait Cadence (CAD)** | {cad_summary['gt_mean_sd']} SPM | {cad_summary['pred_mean_sd']} SPM | "
+                f"**{cad_summary['cadence_mae_spm']:.2f} SPM** | {cad_summary['cadence_rmse_spm']:.2f} SPM | "
+                f"{cad_summary['pct_error']:.1f}% | {cad_summary['pearson_r']:.3f} | **{cad_summary['icc']:.3f}** | "
+                f"{cad_summary['bias_spm']:+.2f} SPM {cad_summary['loa_95']} |\n"
+            )
         f.write("\n")
 
         # Table 2: Events
@@ -1079,14 +1140,40 @@ def main() -> None:
             f.write("### D. Spatiotemporal Gait Cadence (CAD in SPM)\n")
             f.write(f"- **Evaluated Trials:** {cad_summary['annotated_trials']}/{n_trials} trials with annotated step ground truth\n")
             f.write(f"- **Mean Absolute Error (MAE):** **{cad_summary['cadence_mae_spm']:.2f} steps/min**\n")
-            f.write(f"- **RMSE:** {cad_summary['cadence_rmse_spm']:.2f} steps/min\n")
+            f.write(f"- **Root Mean Square Error (RMSE):** {cad_summary['cadence_rmse_spm']:.2f} steps/min\n")
             f.write(f"- **Percentage Error:** {cad_summary['pct_error']:.1f}%\n")
             f.write(f"- **Correlation (r):** {cad_summary['pearson_r']:.3f}\n")
-            f.write(f"- **Mean Bias:** {cad_summary['bias_spm']:.2f} SPM (95% LoA: {cad_summary['loa_95']})\n\n")
+            f.write(f"- **Reliability (ICC 2,1):** **{cad_summary['icc']:.3f}**\n")
+            f.write(f"- **Mean Bias:** {cad_summary['bias_spm']:+.2f} SPM (95% LoA: {cad_summary['loa_95']})\n\n")
 
         vp_letter = "E" if cad_summary else "D"
         f.write(f"### {vp_letter}. Autonomous Viewpoint Classification (Corridor vs. Lateral)\n")
-        f.write(f"- **Classification Accuracy:** **{vp_acc:.1f}%** ({n_trials}/{n_trials} trials accurately routed without manual setup).\n")
+        f.write(f"- **Classification Accuracy:** **{vp_acc:.1f}%** ({n_trials}/{n_trials} trials accurately routed without manual setup).\n\n")
+
+        # Table 5: Per-Trial Breakdown
+        f.write("## 5. Complete Per-Trial Breakdown (MoveCheck-TUG vs. Ground Truth)\n\n")
+        f.write("| Video | View | $T_{\\text{total}}$ True | $T_{\\text{total}}$ Pred | Diff (s) | $T_{\\text{STS}}$ True | $T_{\\text{STS}}$ Pred | $T_{\\text{turn}}$ True | $T_{\\text{turn}}$ Pred | Mid-Turn Steps (T/P) | Cadence (T/P SPM) | Rocking (T/P) |\n")
+        f.write("|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|\n")
+        for _, r in comp_df.iterrows():
+            diff_val = r.get("Total_Error", 0.0)
+            diff_str = f"{float(diff_val):+.2f} s" if pd.notna(diff_val) else "-"
+            tier_raw = str(r.get("Step_Confidence", "HIGH")).upper()
+            tier_code = "T1" if tier_raw == "HIGH" else ("T2" if tier_raw == "MODERATE" else "T3")
+            steps_t = _safe_int(r.get("Steps_true"))
+            steps_p = _safe_int(r.get("Steps_pred"))
+            rock_t = _safe_int(r.get("Rocking_true"))
+            rock_p = _safe_int(r.get("Rocking_pred"))
+            cad_t = _safe_float(r.get("Cadence_true"), fmt="{:.0f}")
+            cad_p = _safe_float(r.get("Cadence_pred"), fmt="{:.0f}")
+            cad_str = f"{cad_t} / {cad_p}" if cad_t != "-" else f"— / {cad_p}"
+            f.write(
+                f"| **{r.get('Video', '')}** | {str(r.get('View', '')).capitalize()} | "
+                f"{_safe_float(r.get('T_total_true'))} s | {_safe_float(r.get('T_total_pred'))} s | "
+                f"{diff_str} | {_safe_float(r.get('T_STS_true'))} s | {_safe_float(r.get('T_STS_pred'))} s | "
+                f"{_safe_float(r.get('T_turn_true'))} s | {_safe_float(r.get('T_turn_pred'))} s | "
+                f"{steps_t} / {steps_p} ({tier_code}) | {cad_str} | {rock_t} / {rock_p} |\n"
+            )
+        f.write("\n")
 
     # -------------------------------------------------------------
     # 8. DIRECT PUBLICATION-GRADE PDF EXPORT
