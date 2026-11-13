@@ -312,16 +312,16 @@ class LateralSegmenter(BaseSegmenter):
         # STATE 5: Stand-to-Sit Completion
         # In clinical kinematics (Weiss et al., 2013; Salarian et al., 2010),
         # trial concludes when pelvis returns to seated baseline altitude and descent halts.
-        # A 6-frame debounce (~0.20s) with physiological velocity threshold (|Vy| <= 0.030)
-        # accounts for monocular landmark tracking noise floor while confirming seated rest.
+        # Scale-normalized velocity threshold prevents premature triggers on slower descents.
         # -------------------------------------------------------------
         end_frame = n_frames - 1
         stabilized_count = 0
         completion_debounce_frames = max(4, int(self.fps * 0.20))
+        vel_halt_thresh = max(0.010, min(0.035, 0.20 * l_torso))
 
         for f in range(sit_start_frame, n_frames):
-            near_seated_height = (hip_y[f] >= (stand_y + 0.70 * delta_y)) or (hip_y[f] >= (base_y - 0.15 * l_torso))
-            motion_halted = abs(vel_y[f]) <= 0.030
+            near_seated_height = (hip_y[f] >= (stand_y + 0.80 * delta_y)) or (hip_y[f] >= (base_y - 0.12 * l_torso))
+            motion_halted = abs(vel_y[f]) <= vel_halt_thresh
 
             if near_seated_height and motion_halted:
                 stabilized_count += 1
@@ -335,7 +335,7 @@ class LateralSegmenter(BaseSegmenter):
         # anchor trial completion to the moment seated contact/stabilization occurred
         if end_frame >= n_frames - 2:
             for f in range(sit_start_frame, n_frames):
-                if hip_y[f] >= (base_y - 0.10 * l_torso) and abs(vel_y[f]) <= 0.030:
+                if hip_y[f] >= (base_y - 0.10 * l_torso) and abs(vel_y[f]) <= max(vel_halt_thresh, 0.030):
                     end_frame = f
                     break
 

@@ -62,6 +62,7 @@ class KinematicMetrics:
 
     # Transfer kinematics
     sts_rocking_attempts: int = 0
+    sts_rocking_timestamps: Tuple[float, ...] = ()
 
     # 3-Tier Clinical Tracking Quality Assurance
     turn_step_confidence: str = StepConfidenceTier.TIER_1_HIGH.value
@@ -195,9 +196,11 @@ class KinematicsExtractor:
         # 5. Transfer Kinematics: Rocking Attempts
         if segmentation.sts_attempts > 0:
             rocking_count = segmentation.sts_attempts
+            rocking_timestamps = tuple(segmentation.rocking_timestamps)
         else:
-            rocking_count = self._compute_sts_rocking_attempts(
+            rocking_count, rocking_timestamps = self._compute_sts_rocking_attempts(
                 filt_hip_y=filt_hip_y,
+                timestamps=timestamps,
                 segmentation=segmentation,
             )
 
@@ -209,6 +212,7 @@ class KinematicsExtractor:
             cadence_steps_per_min=cadence_spm,
             total_ambulation_steps=total_steps,
             sts_rocking_attempts=rocking_count,
+            sts_rocking_timestamps=rocking_timestamps,
             turn_step_confidence=turn_conf,
             turn_step_tracking_joint=turn_joint,
             turn_step_quality_note=turn_note,
@@ -515,9 +519,10 @@ class KinematicsExtractor:
     def _compute_sts_rocking_attempts(
         self,
         filt_hip_y: np.ndarray,
+        timestamps: np.ndarray,
         segmentation: SegmentationResult,
-    ) -> int:
-        """Counts failed rocking chair-rise attempts prior to successful standing extension."""
+    ) -> Tuple[int, Tuple[float, ...]]:
+        """Counts failed rocking chair-rise attempts and timestamps prior to standing extension."""
         start_f = segmentation.start_frame
         sts_interval = segmentation.phases.get(TUGPhase.SIT_TO_STAND)
         stand_f = sts_interval.end_frame if sts_interval else min(len(filt_hip_y) - 1, start_f + 60)
@@ -527,13 +532,13 @@ class KinematicsExtractor:
         base_y = self.profile.baseline_hip_y
         torso_len = self.profile.baseline_torso_length
 
-        rocking_attempts = 0
+        rocking_timestamps: List[float] = []
         if len(pre_rise_window) > 15:
             # Find local minima in Y (upward peaks in physical altitude)
             # In image space, lower Y = higher body height
             altitude = base_y - pre_rise_window
             min_rise_height = 0.05 * torso_len  # Discernible upward lift
-            peaks, props = signal.find_peaks(
+            peaks, _ = signal.find_peaks(
                 altitude,
                 height=min_rise_height,
                 distance=max(int(0.4 * self.fps), 6),
@@ -542,11 +547,11 @@ class KinematicsExtractor:
 
             # Any peak that occurred before the final confirmed start_frame is a rocking attempt
             for pk in peaks:
-                frame_idx = 10 + pk
-                if frame_idx < start_f:
-                    rocking_attempts += 1
+                frame_idx = 10 + int(pk)
+                if frame_idx < start_f and frame_idx < len(timestamps):
+                    rocking_timestamps.append(float(timestamps[frame_idx]))
 
-        return rocking_attempts
+        return len(rocking_timestamps), tuple(rocking_timestamps)
 
 
 def compute_kinematics(

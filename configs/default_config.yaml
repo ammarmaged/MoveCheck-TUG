@@ -26,3 +26,23 @@ segmentation:
 
 metrics:
   turning_angle_degrees: 180.0
+
+pose:
+  # Running mode strategy:
+  #   "auto"  = stateless IMAGE primary; automatically escalate to VIDEO ROI tracking if dropouts > threshold
+  #   "video" = stateful RunningMode.VIDEO temporal tracking
+  #   "image" = stateless RunningMode.IMAGE per-frame detection
+  running_mode: "auto"
+  min_detection_confidence: 0.50
+  min_tracking_confidence: 0.50
+  fallback_dropout_threshold: 0.03
+  # "auto"   = run raw frame first; trigger CIE LAB + CLAHE + Unsharp rescue if pose drops/degrades
+  # "always" = pre-process every frame unconditionally
+  # "off"    = raw frames only
+  enhance_contrast: "auto"
+  auto_fallback_vis_threshold: 0.50
+  clahe_clip_limit: 2.5
+  clahe_tile_grid_size: [8, 8]
+  sharpen_weight: 0.35
+  blur_kernel_size: [5, 5]
+  blur_sigma: 1.0

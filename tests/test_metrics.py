@@ -204,8 +204,34 @@ def test_kinematics_rocking_attempts_detection(mock_profile, mock_segmentation_r
         fps=fps,
     )
 
-    # Should detect at least 1 incomplete rocking attempt
+    # Should detect at least 1 incomplete rocking attempt with aligned timestamp
     assert kinematics.sts_rocking_attempts >= 1
+    assert len(kinematics.sts_rocking_timestamps) == kinematics.sts_rocking_attempts
+
+
+def test_overlay_hud_displays_kinematics_rocking_override(mock_segmentation_result):
+    """Verify annotate_frame uses kinematics rocking overrides when FSM count is 0."""
+    from movecheck.visualization.overlay import annotate_frame
+
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    landmarks = np.full((33, 4), np.nan, dtype=np.float32)
+
+    annotated = annotate_frame(
+        frame=frame,
+        frame_idx=45,
+        t_sec=1.5,
+        landmarks=landmarks,
+        seg_result=mock_segmentation_result,  # sts_attempts=0, rocking_timestamps=[]
+        viewpoint_name="corridor",
+        omega=15.0,
+        sts_attempts_override=1,
+        rocking_timestamps_override=(0.65,),
+    )
+    assert annotated.shape == frame.shape
+    assert annotated.dtype == np.uint8
+    # Orange badge pixel check at Row 2 badge region (x=25, y=67 -> BGR (0, 165, 255))
+    badge_pixel = annotated[67, 25]
+    assert badge_pixel[2] > 200 and badge_pixel[1] > 100 and badge_pixel[0] < 30
 
 
 def test_cadence_computation(mock_profile, mock_segmentation_result):

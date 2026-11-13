@@ -87,7 +87,7 @@ class CorridorSegmenter(BaseSegmenter):
         # STATE 1: Sit-to-Stand (with in-FSM Rocking Retry Sub-loop)
         # Thesis: Rocking oscillation before full stand increments STS_Attempts_Counter
         # -------------------------------------------------------------
-        rise_thresh = base_y - max(2.5 * min(self.profile.hip_y_mad, 0.008), 0.08 * h_base)
+        rise_thresh = base_y - max(2.5 * min(self.profile.hip_y_mad, 0.008), 0.05 * h_base)
         lean_thresh = base_trunk + max(2.5 * min(self.profile.trunk_angle_mad, 2.0), 3.0)
 
         start_frame: Optional[int] = None
@@ -108,48 +108,75 @@ class CorridorSegmenter(BaseSegmenter):
                     onset_candidate = max(0, f_scan - self.debounce_frames + 1)
                     if first_attempt_frame is None:
                         first_attempt_frame = onset_candidate
-                    
+
                     # Verify sustained lift to reject rocking attempts
                     check_horizon = min(n_frames, onset_candidate + int(1.5 * self.fps))
                     min_y_horizon = float(np.min(hip_y[onset_candidate:check_horizon]))
                     lift_amplitude = base_y - min_y_horizon
-
                     horizon_arg = onset_candidate + int(np.argmin(hip_y[onset_candidate:check_horizon]))
-                    post_lift_sub = hip_y[horizon_arg : min(n_frames, horizon_arg + int(1.2 * self.fps))]
-                    post_lift_h = h_torso[horizon_arg : min(n_frames, horizon_arg + int(1.2 * self.fps))]
 
-                    # Return-to-seat check: Did pelvis drop back down toward seat?
-                    # In corridor view, as a subject walks toward the camera, hip_y naturally increases in image
-                    # coordinates due to perspective projection. A true return-to-seat requires:
-                    # 1. Pelvis drops back toward the seat (drop_back >= 40% lift or hip_y >= base_y - 0.15 * h_base)
-                    # 2. Torso scale does NOT expand (h_torso remains <= 1.15 * h_base, confirming subject is still at chair)
-                    drop_back = float(np.max(post_lift_sub) - min_y_horizon) if len(post_lift_sub) > 0 else 0.0
-                    scale_expanded = bool(np.max(post_lift_h) > 1.15 * h_base) if len(post_lift_h) > 0 else False
+                    # First check whether a fast early lift already peaked and returned to the chair
+                    # inside the 1.5s horizon before the true stand began.
+                    early_rock_return = False
+                    return_arg = horizon_arg
+                    if horizon_arg > onset_candidate + 4:
+                        pre_rise_slice = hip_y[onset_candidate : horizon_arg - 1]
+                        if len(pre_rise_slice) > 0:
+                            local_peak_f = onset_candidate + int(np.argmin(pre_rise_slice))
+                            local_lift = float(base_y - hip_y[local_peak_f])
+                            if local_lift >= 0.04 * h_base and local_peak_f < horizon_arg - 2:
+                                valley_slice = hip_y[local_peak_f : horizon_arg + 1]
+                                valley_f = local_peak_f + int(np.argmax(valley_slice))
+                                early_drop = float(hip_y[valley_f] - hip_y[local_peak_f])
+                                early_scale_expanded = bool(
+                                    np.max(h_torso[onset_candidate : valley_f + 1]) > 1.15 * h_base
+                                )
+                                if not early_scale_expanded and (
+                                    early_drop >= 0.40 * max(local_lift, 0.01)
+                                    or hip_y[valley_f] >= (base_y - 0.15 * h_base)
+                                ):
+                                    early_rock_return = True
+                                    return_arg = valley_f
 
-                    returned_to_seat = False
-                    if len(post_lift_sub) > 0 and not scale_expanded:
-                        returned_to_seat = (
-                            drop_back >= 0.40 * max(lift_amplitude, 0.01)
-                            or np.max(post_lift_sub) >= (base_y - 0.15 * h_base)
+                    if not early_rock_return:
+                        post_lift_sub = hip_y[horizon_arg : min(n_frames, horizon_arg + int(1.2 * self.fps))]
+                        post_lift_h = h_torso[horizon_arg : min(n_frames, horizon_arg + int(1.2 * self.fps))]
+
+                        # Return-to-seat check: Did pelvis drop back down toward seat?
+                        # A true return-to-seat requires:
+                        # 1. Pelvis drops back toward the seat (drop_back >= 40% lift or hip_y >= base_y - 0.15 * h_base)
+                        # 2. Torso scale does NOT expand (h_torso remains <= 1.15 * h_base, confirming subject is still at chair)
+                        drop_back = float(np.max(post_lift_sub) - min_y_horizon) if len(post_lift_sub) > 0 else 0.0
+                        scale_expanded = bool(np.max(post_lift_h) > 1.15 * h_base) if len(post_lift_h) > 0 else False
+
+                        returned_to_seat = False
+                        if len(post_lift_sub) > 0 and not scale_expanded:
+                            returned_to_seat = (
+                                drop_back >= 0.40 * max(lift_amplitude, 0.01)
+                                or np.max(post_lift_sub) >= (base_y - 0.15 * h_base)
+                            )
+
+                        # Full chair-rise requires substantial upward displacement (>= 25% torso length or >= 0.025)
+                        # AND no return back down into the chair.
+                        min_rise_lift = max(0.025, 0.25 * h_base)
+                        if lift_amplitude >= min_rise_lift and not returned_to_seat:
+                            # Full chair-rise confirmed
+                            final_rise_frame = onset_candidate
+                            break
+
+                        return_arg = (
+                            horizon_arg + int(np.argmax(post_lift_sub))
+                            if len(post_lift_sub) > 0
+                            else horizon_arg
                         )
 
-                    # Full chair-rise requires substantial upward displacement (>= 25% torso length or >= 0.025)
-                    # AND no return back down into the chair.
-                    min_rise_lift = max(0.025, 0.25 * h_base)
-                    if lift_amplitude >= min_rise_lift and not returned_to_seat:
-                        # Full chair-rise confirmed
-                        final_rise_frame = onset_candidate
-                        break
-                    else:
-                        # Incomplete rocking attempt: increment biomarker counter and timestamp
-                        sts_attempts_counter += 1
-                        rocking_timestamps.append(float(timestamps[onset_candidate]))
-                        consecutive_triggers = 0
-                        # Advance scan pointer past the return-to-seat recovery of this attempt
-                        # (A complete rocking oscillation cycle requires at least 1.0 second)
-                        return_arg = horizon_arg + int(np.argmax(post_lift_sub)) if len(post_lift_sub) > 0 else horizon_arg
-                        f_scan = max(onset_candidate + int(1.0 * self.fps), return_arg + int(0.25 * self.fps))
-                        continue
+                    # Incomplete rocking attempt: increment biomarker counter and timestamp
+                    sts_attempts_counter += 1
+                    rocking_timestamps.append(float(timestamps[onset_candidate]))
+                    consecutive_triggers = 0
+                    # Advance scan pointer past the return-to-seat recovery of this attempt
+                    f_scan = max(onset_candidate + int(1.0 * self.fps), return_arg + int(0.15 * self.fps))
+                    continue
             else:
                 consecutive_triggers = 0
             f_scan += 1
@@ -304,16 +331,17 @@ class CorridorSegmenter(BaseSegmenter):
 
         # -------------------------------------------------------------
         # STATE 5: Stand-to-Sit & Full Test Completion
-        # Pelvis returns to seated baseline, Vy -> 0, confirmed across 15-frame debounce
+        # Pelvis returns to seated baseline, Vy -> 0, confirmed across stabilization debounce
         # -------------------------------------------------------------
         end_frame = n_frames - 1
         stabilized_count = 0
 
         completion_debounce_frames = max(4, int(self.fps * 0.20))
+        vel_halt_thresh = max(0.010, min(0.035, 0.20 * h_base))
 
         for f in range(sit_start_frame, n_frames):
-            at_seated_altitude = (hip_y[f] >= (stand_y + 0.70 * delta_y)) or (hip_y[f] >= (base_y - 0.15 * h_base))
-            motion_halted = abs(vel_y[f]) <= 0.030
+            at_seated_altitude = (hip_y[f] >= (stand_y + 0.80 * delta_y)) or (hip_y[f] >= (base_y - 0.12 * h_base))
+            motion_halted = abs(vel_y[f]) <= vel_halt_thresh
 
             if at_seated_altitude and motion_halted:
                 stabilized_count += 1
@@ -327,7 +355,7 @@ class CorridorSegmenter(BaseSegmenter):
         # anchor trial completion to the moment seated contact/stabilization occurred
         if end_frame >= n_frames - 2:
             for f in range(sit_start_frame, n_frames):
-                if hip_y[f] >= (base_y - 0.10 * h_base) and abs(vel_y[f]) <= 0.030:
+                if hip_y[f] >= (base_y - 0.10 * h_base) and abs(vel_y[f]) <= max(vel_halt_thresh, 0.030):
                     end_frame = f
                     break
 

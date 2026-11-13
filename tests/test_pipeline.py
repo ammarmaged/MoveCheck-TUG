@@ -114,6 +114,17 @@ def test_pipeline_config_loading():
     assert pipeline.resting_window_frames == 30
     assert pipeline.omega_threshold == 1.0
     assert pipeline.start_debounce_frames == 6
+    assert pipeline.pose_running_mode == "auto"
+    assert pipeline.min_detection_confidence == 0.50
+    assert pipeline.min_tracking_confidence == 0.50
+    assert pipeline.fallback_dropout_threshold == 0.03
+    assert pipeline.enhance_pose_contrast == "auto"
+    assert pipeline.auto_fallback_vis_threshold == 0.50
+    assert pipeline.clahe_clip_limit == 2.5
+    assert pipeline.clahe_tile_grid_size == (8, 8)
+    assert pipeline.sharpen_weight == 0.35
+    assert pipeline.blur_kernel_size == (5, 5)
+    assert pipeline.blur_sigma == 1.0
 
 
 def test_trial_result_exports(sample_trial_result, tmp_path):
@@ -170,3 +181,67 @@ def test_pipeline_trial_folder_creation(tmp_path, sample_trial_result):
     assert (video_folder / f"{video_stem}_metrics.csv").is_file()
     assert (video_folder / f"{video_stem}_metrics.json").is_file()
     assert (video_folder / f"{video_stem}_report.html").is_file()
+
+
+def test_pipeline_auto_escalates_only_on_high_dropouts(tmp_path, sample_trial_result, monkeypatch):
+    """Verify IMAGE mode is used once on clean videos and escalates to VIDEO only when dropouts > threshold."""
+    import movecheck.pipeline as pipeline_mod
+
+    dummy_video = tmp_path / "dummy.mp4"
+    dummy_video.touch()
+
+    class DummyReader:
+        fps = 30.0
+        total_frames = 100
+        duration_sec = 100.0 / 30.0
+
+        def __init__(self, _path):
+            pass
+
+        def close(self):
+            pass
+
+    class DummySegmenter:
+        def __init__(self, **_kwargs):
+            pass
+
+        def segment(self, _lms, _ts):
+            return sample_trial_result.segmentation
+
+    monkeypatch.setattr(pipeline_mod, "VideoReader", DummyReader)
+    monkeypatch.setattr(pipeline_mod, "CorridorSegmenter", DummySegmenter)
+    monkeypatch.setattr(pipeline_mod, "LateralSegmenter", DummySegmenter)
+    monkeypatch.setattr(pipeline_mod, "compute_duration_metrics", lambda _seg: sample_trial_result.durations)
+    monkeypatch.setattr(pipeline_mod, "compute_kinematics", lambda **_kw: sample_trial_result.kinematics)
+
+    pipeline = TUGPipeline(config_path="configs/default_config.yaml")
+    lms_clean = np.zeros((100, 33, 4), dtype=np.float32)
+    lms_video = np.ones((100, 33, 4), dtype=np.float32)
+    ts = np.linspace(0.0, 100.0 / 30.0, 100)
+    profile = sample_trial_result.calibration_profile
+
+    # Case 1: Clean video (0% dropouts) -> runs IMAGE pass only, never escalates
+    modes_called = []
+
+    def mock_extract_clean(_reader, running_mode):
+        modes_called.append(running_mode)
+        return lms_clean, ts, profile, 0
+
+    monkeypatch.setattr(pipeline, "_extract_pose_sequence", mock_extract_clean)
+    res_clean = pipeline.process_video(dummy_video, verbose=False)
+    assert modes_called == ["image"]
+    assert np.allclose(res_clean.landmarks_seq, lms_clean)
+
+    # Case 2: Loose clothing video (16% dropouts > 5%) -> escalates to VIDEO pass and adopts lower NaNs
+    modes_called.clear()
+
+    def mock_extract_dropouts(_reader, running_mode):
+        modes_called.append(running_mode)
+        if running_mode == "image":
+            return lms_clean, ts, profile, 16  # 16% NaNs
+        return lms_video, ts, profile, 1  # 1% NaNs after VIDEO tracking
+
+    monkeypatch.setattr(pipeline, "_extract_pose_sequence", mock_extract_dropouts)
+    res_rescued = pipeline.process_video(dummy_video, verbose=False)
+    assert modes_called == ["image", "video"]
+    assert np.allclose(res_rescued.landmarks_seq, lms_video)

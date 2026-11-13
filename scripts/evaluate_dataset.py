@@ -726,6 +726,11 @@ def main() -> None:
         gt_df = pd.read_csv(gt_path, names=EXPECTED_GT_COLS)
 
     pred_df = pd.read_csv(cohort_path)
+    failed_trials = []
+    if "error" in pred_df.columns:
+        err_mask = pred_df["error"].notna() & (pred_df["error"].astype(str).str.strip() != "")
+        failed_trials = pred_df.loc[err_mask, "video_name"].astype(str).tolist()
+        pred_df = pred_df[~err_mask].copy()
 
     # Standardize video filenames for robust join
     gt_df["clean_name"] = gt_df["Video_Filename"].astype(str).str.strip().str.lower()
@@ -738,7 +743,9 @@ def main() -> None:
     print("=" * 80)
     print(f" MOVECHECK-TUG DATASET EVALUATION: {n_trials} Trials Matched")
     print(f" Ground Truth: {gt_path.name} ({len(gt_df)} rows)")
-    print(f" Predictions : {cohort_path.name} ({len(pred_df)} rows)")
+    print(f" Predictions : {cohort_path.name} ({len(pred_df)} valid rows)")
+    if failed_trials:
+        print(f" Skipped Failed Trials ({len(failed_trials)}): {', '.join(failed_trials)}")
     print("=" * 80)
 
     if n_trials == 0:

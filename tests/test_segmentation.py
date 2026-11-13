@@ -282,3 +282,116 @@ def test_corridor_segmenter_dwell_does_not_abort(mock_corridor_profile):
     assert result.abort_reason is None
     assert TUGPhase.ABORTED_OR_ASSISTED not in result.phases
     assert TUGPhase.WALK_OUT in result.phases
+
+
+def test_corridor_segmenter_detects_fast_subtle_rock_inside_horizon(mock_corridor_profile):
+    """Verify subtle rocking lift (~6-7% torso) followed quickly by full rise is counted."""
+    fps = 30.0
+    n_frames = 180
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+
+    # Corridor torso_length = 0.10, base hip_y = 0.55; mad override to low seated jitter
+    profile = CalibrationProfile(
+        baseline_torso_length=0.10,
+        baseline_hip_y=0.55,
+        hip_y_mad=0.001,
+        baseline_trunk_angle=4.0,
+        trunk_angle_mad=0.5,
+        hip_start_threshold=0.52,
+        trunk_start_threshold=6.0,
+        viewpoint=mock_corridor_profile.viewpoint,
+    )
+
+    landmarks[:, LandmarkIndex.LEFT_SHOULDER] = [0.40, 0.45, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_SHOULDER] = [0.60, 0.45, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HIP] = [0.48, 0.55, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HIP] = [0.52, 0.55, 0.0, 1.0]
+
+    # Subtle failed rock (frames 22..46: 0.0075 lift < 0.08*torso, returns to seat)
+    for f in range(22, 47):
+        lift = 0.0075 * np.sin((f - 22) / 25.0 * np.pi)
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.55 - lift
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.55 - lift
+
+    # True stand follows quickly at frame 60 (inside 1.5s horizon of frame 22)
+    for f in range(60, 80):
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER, 0] += 0.15
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER, 0] += 0.15
+    for f in range(80, n_frames):
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.35
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.35
+
+    segmenter = CorridorSegmenter(profile, fps=fps, debounce_frames=5)
+    result = segmenter.segment(landmarks, timestamps)
+
+    assert result.sts_attempts >= 1
+    assert len(result.rocking_timestamps) >= 1
+    assert result.start_frame <= 35
+    assert result.final_rise_frame >= 50
+
+
+def test_corridor_segmenter_state5_ignores_mid_descent_slowdown(mock_corridor_profile):
+    """Verify slow descent around ~73% height does not trigger early trial completion."""
+    fps = 30.0
+    n_frames = 300
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+
+    profile = CalibrationProfile(
+        baseline_torso_length=0.07,
+        baseline_hip_y=0.60,
+        hip_y_mad=0.002,
+        baseline_trunk_angle=4.0,
+        trunk_angle_mad=0.5,
+        hip_start_threshold=0.58,
+        trunk_start_threshold=8.0,
+        viewpoint=mock_corridor_profile.viewpoint,
+    )
+
+    # Seated baseline (hip_y=0.60, torso=0.07)
+    landmarks[:, LandmarkIndex.LEFT_SHOULDER] = [0.45, 0.53, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_SHOULDER] = [0.55, 0.53, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HIP] = [0.47, 0.60, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HIP] = [0.53, 0.60, 0.0, 1.0]
+
+    # Stand at frame 30 (hip_y=0.55)
+    for f in range(30, 50):
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER, 0] += 0.12
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER, 0] += 0.12
+    for f in range(50, 210):
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.55
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.55
+
+    # Walk out (50..120), turn & flip shoulders (120..150), walk back (150..210)
+    for f in range(60, 120):
+        scale = 0.07 + 0.06 * ((f - 60) / 60.0)
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER, 1] = 0.55 - scale
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER, 1] = 0.55 - scale
+    for f in range(120, 160):
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER] = [0.55, 0.42, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER] = [0.45, 0.42, 0.0, 1.0]
+    for f in range(160, 210):
+        scale = 0.13 - 0.06 * ((f - 160) / 50.0)
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER] = [0.55, 0.55 - scale, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER] = [0.45, 0.55 - scale, 0.0, 1.0]
+
+    # Stand-to-Sit descent: slow pause around ~73% descent (0.5865) in frames 210..239
+    for f in range(210, 240):
+        hy = 0.5865 + 0.001 * ((f - 210) / 30.0)
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = hy
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = hy
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER] = [0.45, hy - 0.07, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER] = [0.55, hy - 0.07, 0.0, 1.0]
+
+    # Full seat contact reaches 0.60 at frame 250+
+    for f in range(240, n_frames):
+        t = min(1.0, (f - 240) / 10.0)
+        hy = 0.5875 + t * (0.60 - 0.5875)
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = hy
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = hy
+
+    segmenter = CorridorSegmenter(profile, fps=fps, debounce_frames=5)
+    result = segmenter.segment(landmarks, timestamps)
+
+    assert result.end_frame >= 242, f"Triggered prematurely at frame {result.end_frame} before seated contact"

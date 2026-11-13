@@ -8,7 +8,7 @@ and clinical metrics extraction.
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, Optional, Tuple, Union
 import numpy as np
 import yaml
 
@@ -18,12 +18,11 @@ from movecheck.capture.video_reader import VideoReader
 from movecheck.metrics.duration import DurationMetrics, compute_duration_metrics
 from movecheck.metrics.kinematics import KinematicMetrics, compute_kinematics
 from movecheck.pose.pose_tracker import PoseTracker
-from movecheck.segmentation.base_segmenter import SegmentationResult, TUGPhase
+from movecheck.segmentation.base_segmenter import BaseSegmenter, SegmentationResult, TUGPhase
 from movecheck.segmentation.corridor_segmenter import CorridorSegmenter
 from movecheck.segmentation.lateral_segmenter import LateralSegmenter
 from movecheck.visualization.overlay import render_annotated_video
 from movecheck.visualization.report_writer import (
-    CLINICAL_DISCLAIMER,
     export_clinical_summary_html,
     export_frame_data_csv,
     export_trial_csv,
@@ -111,6 +110,19 @@ class TUGPipeline:
         self.end_debounce_frames = 15
         self.standard_track_length_m = 3.0
 
+        # Pose tracking & pre-processing parameters
+        self.pose_running_mode: str = "auto"
+        self.min_detection_confidence: float = 0.50
+        self.min_tracking_confidence: float = 0.50
+        self.fallback_dropout_threshold: float = 0.03
+        self.enhance_pose_contrast: Union[str, bool] = "auto"
+        self.auto_fallback_vis_threshold: float = 0.50
+        self.clahe_clip_limit = 2.5
+        self.clahe_tile_grid_size = (8, 8)
+        self.sharpen_weight = 0.35
+        self.blur_kernel_size = (5, 5)
+        self.blur_sigma = 1.0
+
         if self.config_path and self.config_path.is_file():
             self._load_config(self.config_path)
 
@@ -119,17 +131,98 @@ class TUGPipeline:
         with open(config_file, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
 
-        calib = cfg.get("calibration", {})
+        calib = cfg.get("calibration") or {}
         self.resting_window_frames = calib.get("resting_window_frames", self.resting_window_frames)
         self.omega_threshold = calib.get("omega_threshold", self.omega_threshold)
 
-        filt = cfg.get("filter", {})
+        filt = cfg.get("filter") or {}
         self.filter_cutoff_hz = filt.get("lowpass_cutoff_hz", self.filter_cutoff_hz)
 
-        seg = cfg.get("segmentation", {})
+        seg = cfg.get("segmentation") or {}
         self.start_k_mad = seg.get("start_k_mad", self.start_k_mad)
         self.start_debounce_frames = seg.get("start_debounce_frames", self.start_debounce_frames)
         self.end_debounce_frames = seg.get("end_debounce_frames", self.end_debounce_frames)
+
+        pose_cfg = cfg.get("pose") or {}
+        mode_raw = str(pose_cfg.get("running_mode", self.pose_running_mode)).strip().lower()
+        if mode_raw not in ("auto", "image", "video"):
+            raise ValueError(
+                f"Invalid pose.running_mode '{mode_raw}'. Expected 'auto', 'image', or 'video'."
+            )
+        self.pose_running_mode = mode_raw
+        self.min_detection_confidence = float(
+            pose_cfg.get("min_detection_confidence", self.min_detection_confidence)
+        )
+        self.min_tracking_confidence = float(
+            pose_cfg.get("min_tracking_confidence", self.min_tracking_confidence)
+        )
+        self.fallback_dropout_threshold = float(
+            pose_cfg.get("fallback_dropout_threshold", self.fallback_dropout_threshold)
+        )
+        self.enhance_pose_contrast = pose_cfg.get("enhance_contrast", self.enhance_pose_contrast)
+        self.auto_fallback_vis_threshold = float(
+            pose_cfg.get("auto_fallback_vis_threshold", self.auto_fallback_vis_threshold)
+        )
+        self.clahe_clip_limit = float(pose_cfg.get("clahe_clip_limit", self.clahe_clip_limit))
+        tile_grid = pose_cfg.get("clahe_tile_grid_size", self.clahe_tile_grid_size)
+        self.clahe_tile_grid_size = (int(tile_grid[0]), int(tile_grid[1]))
+        self.sharpen_weight = float(pose_cfg.get("sharpen_weight", self.sharpen_weight))
+        blur_ksize = pose_cfg.get("blur_kernel_size", self.blur_kernel_size)
+        self.blur_kernel_size = (int(blur_ksize[0]), int(blur_ksize[1]))
+        self.blur_sigma = float(pose_cfg.get("blur_sigma", self.blur_sigma))
+
+    def _build_tracker(self, running_mode: str, video_fps: float) -> PoseTracker:
+        """Instantiates a PoseTracker configured with current pipeline settings."""
+        return PoseTracker(
+            model_path=self.model_path,
+            min_detection_confidence=self.min_detection_confidence,
+            min_tracking_confidence=self.min_tracking_confidence,
+            running_mode=running_mode,
+            video_fps=video_fps,
+            enhance_contrast=self.enhance_pose_contrast,
+            auto_fallback_vis_threshold=self.auto_fallback_vis_threshold,
+            clahe_clip_limit=self.clahe_clip_limit,
+            clahe_tile_grid_size=self.clahe_tile_grid_size,
+            sharpen_weight=self.sharpen_weight,
+            blur_kernel_size=self.blur_kernel_size,
+            blur_sigma=self.blur_sigma,
+        )
+
+    def _extract_pose_sequence(
+        self,
+        reader: VideoReader,
+        running_mode: str,
+    ) -> Tuple[np.ndarray, np.ndarray, Optional[CalibrationProfile], int]:
+        """Runs full-video pose extraction and State 0 calibration for the specified mode."""
+        tracker = self._build_tracker(running_mode=running_mode, video_fps=reader.fps)
+        classifier = ViewpointClassifier(omega_threshold=self.omega_threshold)
+        buffer = RestingBuffer(
+            buffer_size=self.resting_window_frames,
+            k_hip=self.start_k_mad,
+            k_trunk=self.start_k_mad,
+            classifier=classifier,
+        )
+
+        all_landmarks = []
+        timestamps = []
+        calibration_profile: Optional[CalibrationProfile] = None
+        nan_count = 0
+
+        with tracker:
+            for _, t_sec, frame in reader.read_frames():
+                ts_ms = int(round(t_sec * 1000.0))
+                landmarks = tracker.extract_landmarks(frame, timestamp_ms=ts_ms)
+                if np.isnan(landmarks).all():
+                    nan_count += 1
+                all_landmarks.append(landmarks)
+                timestamps.append(t_sec)
+
+                if not buffer.is_full:
+                    buffer.add_frame(landmarks)
+                    if buffer.is_full and calibration_profile is None:
+                        calibration_profile = buffer.compute_profile()
+
+        return np.array(all_landmarks), np.array(timestamps), calibration_profile, nan_count
 
     def process_video(
         self,
@@ -149,6 +242,7 @@ class TUGPipeline:
             video_path: Path to target .mp4 video file.
             save_overlay: If True, writes annotated video with skeleton and HUD timer.
             save_csv: If True, exports flat metrics CSV.
+            save_frame_data: If True, exports per-frame kinematic telemetry CSV.
             save_json: If True, exports structured metrics JSON.
             save_report: If True, exports HTML Clinical Mobility Summary Card.
             output_dir: Directory for saved artifacts.
@@ -168,40 +262,54 @@ class TUGPipeline:
 
         # 1. Video Ingestion & Pose Extraction
         reader = VideoReader(video_file)
-        tracker = PoseTracker(model_path=self.model_path)
-        classifier = ViewpointClassifier(omega_threshold=self.omega_threshold)
-        buffer = RestingBuffer(
-            buffer_size=self.resting_window_frames,
-            k_hip=self.start_k_mad,
-            k_trunk=self.start_k_mad,
-            classifier=classifier,
-        )
-
-        all_landmarks = []
-        timestamps = []
-        calibration_profile: Optional[CalibrationProfile] = None
-
         if verbose:
             print(f" [1/5] Extracting MediaPipe landmarks ({reader.fps:.1f} FPS, {reader.total_frames} frames)...")
 
-        with reader, tracker:
-            for frame_idx, t_sec, frame in reader.read_frames():
-                landmarks = tracker.extract_landmarks(frame)
-                all_landmarks.append(landmarks)
-                timestamps.append(t_sec)
+        try:
+            initial_mode = "video" if self.pose_running_mode == "video" else "image"
+            landmarks_arr, timestamps_arr, calibration_profile, nan_count = (
+                self._extract_pose_sequence(reader, running_mode=initial_mode)
+            )
+            total_frames = len(landmarks_arr)
+            dropout_rate = (nan_count / total_frames) if total_frames > 0 else 1.0
 
-                if not buffer.is_full:
-                    buffer.add_frame(landmarks)
-                    if buffer.is_full and calibration_profile is None:
-                        calibration_profile = buffer.compute_profile()
-
-        landmarks_arr = np.array(all_landmarks)
-        timestamps_arr = np.array(timestamps)
+            # Auto-escalate from IMAGE to temporal VIDEO tracking on severe wide-cloth/occlusion dropouts
+            if (
+                self.pose_running_mode == "auto"
+                and total_frames >= self.resting_window_frames
+                and (
+                    calibration_profile is None
+                    or dropout_rate > self.fallback_dropout_threshold
+                )
+            ):
+                if verbose:
+                    print(
+                        f"       [Adaptive Fallback] {nan_count}/{total_frames} pose dropouts "
+                        f"({dropout_rate * 100:.1f}%) in IMAGE mode -> escalating to RunningMode.VIDEO..."
+                    )
+                v_lms, v_ts, v_profile, v_nans = self._extract_pose_sequence(
+                    reader, running_mode="video"
+                )
+                if v_profile is not None and (
+                    calibration_profile is None or v_nans < nan_count
+                ):
+                    landmarks_arr, timestamps_arr, calibration_profile = (
+                        v_lms,
+                        v_ts,
+                        v_profile,
+                    )
+                    if verbose:
+                        print(
+                            f"       [Adaptive Fallback] Rescued with RunningMode.VIDEO "
+                            f"({v_nans}/{total_frames} dropouts)."
+                        )
+        finally:
+            reader.close()
 
         if calibration_profile is None:
             raise RuntimeError(
-                f"Video too short: Contains {len(all_landmarks)} frames, "
-                f"need at least {self.resting_window_frames} for State 0 calibration."
+                f"Video too short or unreadable: Contains {len(landmarks_arr)} frames, "
+                f"need at least {self.resting_window_frames} valid resting frames for State 0 calibration."
             )
 
         vp = calibration_profile.viewpoint
@@ -212,6 +320,7 @@ class TUGPipeline:
         if verbose:
             print(f" [3/5] Executing {vp.mode.value.title()} FT-FSM State Machine...")
 
+        segmenter: BaseSegmenter
         if vp.mode == ViewpointMode.LATERAL:
             segmenter = LateralSegmenter(
                 profile=calibration_profile,
@@ -275,6 +384,8 @@ class TUGPipeline:
                     seg_result=seg_result,
                     viewpoint_name=vp.mode.value,
                     omega=vp.omega,
+                    sts_attempts_override=kinematics.sts_rocking_attempts,
+                    rocking_timestamps_override=kinematics.sts_rocking_timestamps,
                 )
                 if verbose:
                     print(f"       -> Saved overlay video: {overlay_path}")

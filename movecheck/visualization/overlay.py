@@ -5,7 +5,7 @@ Skeletal wireframe drawing, phase-specific color coding, and real-time clinical 
 """
 
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 import cv2
 import numpy as np
 
@@ -258,6 +258,8 @@ def annotate_frame(
     seg_result: SegmentationResult,
     viewpoint_name: str,
     omega: float,
+    sts_attempts_override: Optional[int] = None,
+    rocking_timestamps_override: Optional[Sequence[float]] = None,
 ) -> np.ndarray:
     """Applies both skeleton wireframe and HUD timer to a single frame."""
     out = frame.copy()
@@ -271,10 +273,23 @@ def annotate_frame(
     else:
         clinical_time = max(0.0, t_sec - seg_result.t_start)
 
+    effective_total = (
+        sts_attempts_override
+        if sts_attempts_override is not None
+        else seg_result.sts_attempts
+    )
+    effective_timestamps = (
+        rocking_timestamps_override
+        if rocking_timestamps_override is not None
+        else seg_result.rocking_timestamps
+    )
+
     # Incomplete chair-rise count up to current video timestamp
     current_attempts = 0
-    if seg_result.rocking_timestamps:
-        current_attempts = sum(1 for t in seg_result.rocking_timestamps if t <= (t_sec + 0.05))
+    if effective_timestamps:
+        current_attempts = sum(1 for t in effective_timestamps if t <= (t_sec + 0.05))
+    elif effective_total > 0 and current_phase != TUGPhase.IDLE_SEATED:
+        current_attempts = effective_total
 
     draw_skeleton(out, landmarks)
     draw_hud(
@@ -287,7 +302,7 @@ def annotate_frame(
         viewpoint_name=viewpoint_name,
         omega=omega,
         sts_attempts_current=current_attempts,
-        sts_attempts_total=seg_result.sts_attempts,
+        sts_attempts_total=effective_total,
     )
     return out
 
@@ -300,6 +315,8 @@ def render_annotated_video(
     seg_result: SegmentationResult,
     viewpoint_name: str,
     omega: float,
+    sts_attempts_override: Optional[int] = None,
+    rocking_timestamps_override: Optional[Sequence[float]] = None,
 ) -> Path:
     """
     Renders an annotated MP4 video file with skeleton overlay and clinical timer HUD.
@@ -312,6 +329,8 @@ def render_annotated_video(
         seg_result: Completed SegmentationResult.
         viewpoint_name: Viewpoint mode name (e.g. "Lateral" or "Corridor").
         omega: Perspective ratio value.
+        sts_attempts_override: Optional rocking count override (e.g. from KinematicMetrics).
+        rocking_timestamps_override: Optional rocking event timestamps aligned with count.
 
     Returns:
         Path to generated video file.
@@ -343,6 +362,8 @@ def render_annotated_video(
                 seg_result=seg_result,
                 viewpoint_name=viewpoint_name,
                 omega=omega,
+                sts_attempts_override=sts_attempts_override,
+                rocking_timestamps_override=rocking_timestamps_override,
             )
             writer.write(annotated)
     finally:
