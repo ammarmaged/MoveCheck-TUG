@@ -281,6 +281,36 @@ class KinematicsExtractor:
                     out[:, l_idx, d] = np.interp(x, x[~nans], vals[~nans])
         return out
 
+    def _smoothed_torso_scale(self, win: np.ndarray) -> np.ndarray:
+        """Computes per-frame smoothed torso length to normalize perspective scale changes."""
+        n_f = len(win)
+        mid_sh = (
+            win[:, LandmarkIndex.LEFT_SHOULDER, :2]
+            + win[:, LandmarkIndex.RIGHT_SHOULDER, :2]
+        ) / 2.0
+        mid_hp = (
+            win[:, LandmarkIndex.LEFT_HIP, :2]
+            + win[:, LandmarkIndex.RIGHT_HIP, :2]
+        ) / 2.0
+        torso_t = np.linalg.norm(mid_sh - mid_hp, axis=1)
+        valid = ~np.isnan(torso_t)
+        if not np.any(valid):
+            return np.full(n_f, 0.12, dtype=float)
+        if not np.all(valid):
+            idx = np.arange(n_f)
+            torso_t = np.interp(idx, idx[valid], torso_t[valid])
+
+        k_len = min(11, n_f)
+        if k_len % 2 == 0:
+            k_len = max(1, k_len - 1)
+        if k_len > 1:
+            pad = k_len // 2
+            padded = np.pad(torso_t, (pad, pad), mode="edge")
+            torso_smooth = np.convolve(padded, np.ones(k_len) / k_len, mode="valid")
+        else:
+            torso_smooth = torso_t
+        return np.maximum(0.04, torso_smooth)
+
     def _count_steps_in_window(
         self,
         landmarks_seq: np.ndarray,
@@ -290,6 +320,7 @@ class KinematicsExtractor:
         prominence_factor: float = 0.012,
         refractory_sec: float = 0.25,
         is_turn: bool = False,
+        per_frame_torso_norm: bool = False,
     ) -> Tuple[int, str, str, str]:
         """
         Counts foot step peaks in frame range [sf, ef] using smoothed foot/limb speed signals
@@ -310,17 +341,20 @@ class KinematicsExtractor:
         win = landmarks_seq[sf:ef]
         n_f = len(win)
 
-        # 1. Anthropometric scale normalization via median torso length
-        mid_sh = (
-            win[:, LandmarkIndex.LEFT_SHOULDER, :2]
-            + win[:, LandmarkIndex.RIGHT_SHOULDER, :2]
-        ) / 2.0
-        mid_hp = (
-            win[:, LandmarkIndex.LEFT_HIP, :2]
-            + win[:, LandmarkIndex.RIGHT_HIP, :2]
-        ) / 2.0
-        torso_len = float(np.nanmedian(np.linalg.norm(mid_sh - mid_hp, axis=1)))
-        torso_len = max(0.12, torso_len)
+        # 1. Anthropometric scale normalization (per-frame for corridor depth, or median for turns)
+        if per_frame_torso_norm:
+            torso_scale = self._smoothed_torso_scale(win)
+        else:
+            mid_sh = (
+                win[:, LandmarkIndex.LEFT_SHOULDER, :2]
+                + win[:, LandmarkIndex.RIGHT_SHOULDER, :2]
+            ) / 2.0
+            mid_hp = (
+                win[:, LandmarkIndex.LEFT_HIP, :2]
+                + win[:, LandmarkIndex.RIGHT_HIP, :2]
+            ) / 2.0
+            torso_len = float(np.nanmedian(np.linalg.norm(mid_sh - mid_hp, axis=1)))
+            torso_len = max(0.12, torso_len)
 
         def get_limb_pos(side: str = "left") -> Tuple[np.ndarray, str, int]:
             heel_idx = (
@@ -397,9 +431,14 @@ class KinematicsExtractor:
         r_spd_f = np.convolve(r_spd, kernel, mode="same")
 
         # Scale-normalized prominence threshold
-        prominence = prominence_factor * torso_len
+        if per_frame_torso_norm:
+            l_spd_f = l_spd_f / torso_scale
+            r_spd_f = r_spd_f / torso_scale
+            prominence = prominence_factor
+        else:
+            prominence = prominence_factor * torso_len
 
-        # Intralimb stride refractory period (>= 350 ms)
+        # Ipsilateral peak spacing (>= min_step_dist_sec)
         min_dist_frames = max(int(min_step_dist_sec * self.fps), 4)
 
         l_peaks, l_props = signal.find_peaks(
@@ -484,9 +523,11 @@ class KinematicsExtractor:
                 landmarks_seq,
                 out_interval.start_frame,
                 out_interval.end_frame,
-                prominence_factor=0.015,
+                min_step_dist_sec=0.65,
+                prominence_factor=0.012,
                 refractory_sec=0.25,
                 is_turn=False,
+                per_frame_torso_norm=True,
             )
             walk_out_steps = steps
 
@@ -496,9 +537,11 @@ class KinematicsExtractor:
                 landmarks_seq,
                 in_interval.start_frame,
                 in_interval.end_frame,
-                prominence_factor=0.015,
+                min_step_dist_sec=0.65,
+                prominence_factor=0.012,
                 refractory_sec=0.25,
                 is_turn=False,
+                per_frame_torso_norm=True,
             )
             walk_in_steps = steps
 

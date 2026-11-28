@@ -343,3 +343,87 @@ def test_3tier_step_confidence_system(mock_profile, mock_segmentation_result):
             fps=fps,
             raise_on_unreliable_step_tracking=True,
         )
+
+
+def test_corridor_cadence_per_frame_torso_norm_and_stride_spacing(mock_profile):
+    """Verify far-field small steps are detected and same-leg jitter double-peaks are rejected."""
+    fps = 30.0
+    n_frames = 360
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+
+    # Simulate Corridor perspective shrink: torso shrinks from 0.24 (near) to 0.07 (far)
+    phases = {
+        TUGPhase.SIT_TO_STAND: PhaseInterval(TUGPhase.SIT_TO_STAND, 10, 30, 10 / fps, 30 / fps),
+        TUGPhase.WALK_OUT: PhaseInterval(TUGPhase.WALK_OUT, 30, 180, 30 / fps, 180 / fps),
+        TUGPhase.MID_TURN: PhaseInterval(TUGPhase.MID_TURN, 180, 210, 180 / fps, 210 / fps),
+        TUGPhase.WALK_BACK: PhaseInterval(TUGPhase.WALK_BACK, 210, 330, 210 / fps, 330 / fps),
+        TUGPhase.TURN_AND_SIT: PhaseInterval(TUGPhase.TURN_AND_SIT, 330, 350, 330 / fps, 350 / fps),
+    }
+    seg = SegmentationResult(
+        t_start=10 / fps,
+        t_end=350 / fps,
+        total_duration=340 / fps,
+        start_frame=10,
+        end_frame=350,
+        phases=phases,
+    )
+
+    for f in range(n_frames):
+        # Shrink smoothly from 0.24 down to 0.07 over frames 30..180, then back up 210..330
+        if f < 30:
+            torso = 0.24
+        elif f < 180:
+            torso = 0.24 - 0.17 * ((f - 30) / 150.0)
+        elif f < 210:
+            torso = 0.07
+        elif f < 330:
+            torso = 0.07 + 0.17 * ((f - 210) / 120.0)
+        else:
+            torso = 0.24
+
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER] = [0.45, 0.50 - torso, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER] = [0.55, 0.50 - torso, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.LEFT_HIP] = [0.47, 0.50, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_HIP] = [0.53, 0.50, 0.0, 1.0]
+
+        # True steps scaled linearly with torso(f): ~0.9 Hz stride per leg (~108 SPM alternating)
+        step_amp = 0.10 * torso
+        l_swing = step_amp * np.sin(2.0 * np.pi * 0.9 * (f / fps))
+        r_swing = step_amp * np.sin(2.0 * np.pi * 0.9 * (f / fps) + np.pi)
+        landmarks[f, LandmarkIndex.LEFT_HEEL] = [0.47, 0.50 + torso + l_swing, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.LEFT_FOOT_INDEX] = [0.47, 0.50 + torso + l_swing, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_HEEL] = [0.53, 0.50 + torso + r_swing, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_FOOT_INDEX] = [0.53, 0.50 + torso + r_swing, 0.0, 1.0]
+
+    kin = compute_kinematics(
+        landmarks_seq=landmarks,
+        timestamps=timestamps,
+        segmentation=seg,
+        profile=mock_profile,
+        fps=fps,
+    )
+    # 5.0 s walk-out + 1.0 s turn + 4.0 s walk-back = 10.0 s ambulation; expect alternating steps > 10
+    assert kin.total_ambulation_steps >= 12
+    assert 70.0 <= kin.cadence_steps_per_min <= 140.0
+
+    # Verify same-leg double-peak jitter (<0.5s apart) is suppressed when per_frame_torso_norm=True
+    ext = KinematicsExtractor(profile=mock_profile, fps=fps)
+    jitter_lms = np.zeros((150, 33, 4), dtype=np.float32)
+    jitter_lms[:, LandmarkIndex.LEFT_SHOULDER] = [0.45, 0.40, 0.0, 1.0]
+    jitter_lms[:, LandmarkIndex.RIGHT_SHOULDER] = [0.55, 0.40, 0.0, 1.0]
+    jitter_lms[:, LandmarkIndex.LEFT_HIP] = [0.47, 0.50, 0.0, 1.0]
+    jitter_lms[:, LandmarkIndex.RIGHT_HIP] = [0.53, 0.50, 0.0, 1.0]
+    jitter_lms[:, LandmarkIndex.LEFT_HEEL] = [0.47, 0.65, 0.0, 1.0]
+    jitter_lms[:, LandmarkIndex.LEFT_FOOT_INDEX] = [0.47, 0.65, 0.0, 1.0]
+    jitter_lms[:, LandmarkIndex.RIGHT_HEEL] = [0.53, 0.65, 0.0, 1.0]
+    jitter_lms[:, LandmarkIndex.RIGHT_FOOT_INDEX] = [0.53, 0.65, 0.0, 1.0]
+    # Inject 2 left-foot pulses 12 frames (0.40 s) apart — only 1 should count under 0.65 s spacing
+    for center in (40, 52):
+        for df_i in range(-3, 4):
+            jitter_lms[center + df_i, LandmarkIndex.LEFT_HEEL, 1] -= 0.03 * np.cos(df_i / 3.0 * np.pi / 2)
+            jitter_lms[center + df_i, LandmarkIndex.LEFT_FOOT_INDEX, 1] -= 0.03 * np.cos(df_i / 3.0 * np.pi / 2)
+    cnt, _, _, _ = ext._count_steps_in_window(
+        jitter_lms, 0, 150, min_step_dist_sec=0.65, prominence_factor=0.012, per_frame_torso_norm=True
+    )
+    assert cnt == 1
