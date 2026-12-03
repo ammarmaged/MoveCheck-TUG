@@ -91,7 +91,6 @@ def print_cohort_table(summary_df: pd.DataFrame) -> None:
         "t_mid_turn_sec",
         "t_walk_in_sec",
         "t_stand_to_sit_sec",
-        "turn_step_count",
         "cadence_steps_per_min",
         "sts_rocking_attempts",
     ]
@@ -108,7 +107,6 @@ def print_cohort_table(summary_df: pd.DataFrame) -> None:
         "t_mid_turn_sec": "Turn(s)",
         "t_walk_in_sec": "In(s)",
         "t_stand_to_sit_sec": "Sit(s)",
-        "turn_step_count": "TurnSteps",
         "cadence_steps_per_min": "Cadence",
         "sts_rocking_attempts": "RockRetries",
     }

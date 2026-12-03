@@ -3,12 +3,11 @@ movecheck.metrics.kinematics
 ============================
 Biomechanical kinematic feature extraction for Timed Up and Go (TUG):
   - Subtask walking velocities (V_walk_out, V_walk_in in m/s) & Speed Ratio
-  - Turning dynamics (180° Mid-Turn Only): Mid-Turn step count
+  - Spatiotemporal gait cadence (steps/min) across active ambulation
   - Transfer kinematics: Rocking/incomplete rise count (N_STS_attempts)
 """
 
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any, Dict, List, Tuple
 import numpy as np
 from scipy import signal
@@ -22,18 +21,6 @@ from movecheck.segmentation.base_segmenter import (
     TUGPhase,
 )
 from movecheck.signal_processing.filters import butterworth_lowpass_filter
-
-
-class StepConfidenceTier(str, Enum):
-    """3-Tier clinical tracking confidence classification for step detection."""
-    TIER_1_HIGH = "HIGH"          # Distal foot landmarks fully visible within camera frame
-    TIER_2_MODERATE = "MODERATE"  # Distal feet clipped/occluded; tracked via proximal kinematic fallback
-    TIER_3_UNRELIABLE = "UNRELIABLE"  # Severe lower-limb occlusion (even knees out-of-frame / untracked)
-
-
-class TrackingOcclusionError(RuntimeError):
-    """Raised when lower limbs are severely occluded or outside camera field of view."""
-    pass
 
 
 def _safe_nanmean(arr: np.ndarray, default: float = 0.0) -> float:
@@ -53,9 +40,6 @@ class KinematicMetrics:
     walk_in_speed_mps: float
     speed_ratio: float  # V_walk_in / V_walk_out
 
-    # Turning dynamics (180° Turn)
-    turn_step_count: int
-
     # Spatiotemporal gait cadence
     cadence_steps_per_min: float = 0.0
     total_ambulation_steps: int = 0
@@ -63,11 +47,6 @@ class KinematicMetrics:
     # Transfer kinematics
     sts_rocking_attempts: int = 0
     sts_rocking_timestamps: Tuple[float, ...] = ()
-
-    # 3-Tier Clinical Tracking Quality Assurance
-    turn_step_confidence: str = StepConfidenceTier.TIER_1_HIGH.value
-    turn_step_tracking_joint: str = "heel_toe"
-    turn_step_quality_note: str = "Optimal distal foot tracking within frame."
 
     def as_dict(self) -> Dict[str, Any]:
         """Returns flat dictionary representation for tabular exports (CSV/JSON)."""
@@ -77,11 +56,7 @@ class KinematicMetrics:
             "speed_ratio": round(self.speed_ratio, 3),
             "cadence_steps_per_min": round(self.cadence_steps_per_min, 1),
             "total_ambulation_steps": self.total_ambulation_steps,
-            "turn_step_count": self.turn_step_count,
             "sts_rocking_attempts": self.sts_rocking_attempts,
-            "turn_step_confidence": self.turn_step_confidence,
-            "turn_step_tracking_joint": self.turn_step_tracking_joint,
-            "turn_step_quality_note": self.turn_step_quality_note,
         }
 
     def summary(self) -> str:
@@ -92,9 +67,6 @@ class KinematicMetrics:
             f"  • Inbound Walk   : {self.walk_in_speed_mps:.2f} m/s\n"
             f"  • Speed Ratio    : {self.speed_ratio:.2f}\n"
             f"  • Cadence        : {self.cadence_steps_per_min:.1f} steps/min ({self.total_ambulation_steps} steps)\n"
-            f"Turning Dynamics (180° Mid-Turn Only):\n"
-            f"  • Mid-Turn Steps : {self.turn_step_count} steps [{self.turn_step_confidence} Confidence via {self.turn_step_tracking_joint}]\n"
-            f"  • Tracking Note  : {self.turn_step_quality_note}\n"
             f"Transfer Performance:\n"
             f"  • Rocking Rises  : {self.sts_rocking_attempts} failed attempts"
         )
@@ -111,7 +83,6 @@ class KinematicsExtractor:
         fps: float,
         standard_track_length_m: float = 3.0,
         assumed_torso_length_m: float = 0.50,
-        raise_on_unreliable_step_tracking: bool = False,
     ) -> None:
         """
         Args:
@@ -119,14 +90,11 @@ class KinematicsExtractor:
             fps: Video frame rate.
             standard_track_length_m: Clinical 3-meter walking distance.
             assumed_torso_length_m: Anthropometric adult seated torso length in meters (~0.50 m).
-            raise_on_unreliable_step_tracking: Whether to raise TrackingOcclusionError if Tier 3
-                occlusion occurs (default False, logs warning & flags quality note).
         """
         self.profile = profile
         self.fps = max(float(fps), 1.0)
         self.track_length_m = standard_track_length_m
         self.assumed_torso_length_m = assumed_torso_length_m
-        self.raise_on_unreliable_step_tracking = raise_on_unreliable_step_tracking
 
         # Scale factor (meters per normalized image coordinate unit)
         base_torso_norm = max(self.profile.baseline_torso_length, 1e-4)
@@ -180,20 +148,13 @@ class KinematicsExtractor:
             phases=phases,
         )
 
-        # 3. Turning Parameters (Mid-Turn Step Count & 3-Tier Confidence)
-        turn_steps, turn_conf, turn_joint, turn_note = self._compute_turn_step_count(
-            landmarks_seq=landmarks_seq,
-            phases=phases,
-        )
-
-        # 4. Spatiotemporal Gait Cadence (Steps per Minute)
+        # 3. Spatiotemporal Gait Cadence (Steps per Minute)
         cadence_spm, total_steps = self._compute_cadence(
             landmarks_seq=landmarks_seq,
             phases=phases,
-            turn_steps=turn_steps,
         )
 
-        # 5. Transfer Kinematics: Rocking Attempts
+        # 4. Transfer Kinematics: Rocking Attempts
         if segmentation.sts_attempts > 0:
             rocking_count = segmentation.sts_attempts
             rocking_timestamps = tuple(segmentation.rocking_timestamps)
@@ -208,14 +169,10 @@ class KinematicsExtractor:
             walk_out_speed_mps=v_out,
             walk_in_speed_mps=v_in,
             speed_ratio=speed_ratio,
-            turn_step_count=turn_steps,
             cadence_steps_per_min=cadence_spm,
             total_ambulation_steps=total_steps,
             sts_rocking_attempts=rocking_count,
             sts_rocking_timestamps=rocking_timestamps,
-            turn_step_confidence=turn_conf,
-            turn_step_tracking_joint=turn_joint,
-            turn_step_quality_note=turn_note,
         )
 
     def _compute_walking_speeds(
@@ -321,22 +278,18 @@ class KinematicsExtractor:
         refractory_sec: float = 0.25,
         is_turn: bool = False,
         per_frame_torso_norm: bool = False,
-    ) -> Tuple[int, str, str, str]:
+    ) -> int:
         """
         Counts foot step peaks in frame range [sf, ef] using smoothed foot/limb speed signals
-        and evaluates tracking confidence using the 3-Tier Quality Architecture.
-
-        Tier 1 (HIGH): Distal foot landmarks fully visible (Y < 0.92, vis >= 0.50).
-        Tier 2 (MODERATE): Distal feet clipped/occluded; tracked via proximal kinematic fallback (ankle/knee).
-        Tier 3 (UNRELIABLE): Severe lower-limb occlusion (knees/hips clipped or vis < 0.30).
+        with automatic proximal fallback (distal heel/toe -> ankle -> knee).
 
         Returns:
-            Tuple of (step_count, confidence_tier, tracking_joint_desc, quality_diagnostic_note).
+            Detected step count in the interval.
         """
         sf = max(0, sf)
         ef = min(len(landmarks_seq), ef)
         if ef <= sf + 4:
-            return 0, StepConfidenceTier.TIER_3_UNRELIABLE.value, "untracked", "Window too short for gait analysis (< 5 frames)."
+            return 0
 
         win = landmarks_seq[sf:ef]
         n_f = len(win)
@@ -356,7 +309,7 @@ class KinematicsExtractor:
             torso_len = float(np.nanmedian(np.linalg.norm(mid_sh - mid_hp, axis=1)))
             torso_len = max(0.12, torso_len)
 
-        def get_limb_pos(side: str = "left") -> Tuple[np.ndarray, str, int]:
+        def get_limb_pos(side: str = "left") -> np.ndarray:
             heel_idx = (
                 LandmarkIndex.LEFT_HEEL if side == "left" else LandmarkIndex.RIGHT_HEEL
             )
@@ -379,48 +332,20 @@ class KinematicsExtractor:
             knee_vis = _safe_nanmean(win[:, knee_idx, 3], default=0.0)
             knee_y = _safe_nanmean(win[:, knee_idx, 1], default=1.0)
 
-            # Tier 1: Optimal Distal Foot Tracking
+            # Optimal distal foot tracking, falling back to ankle/knee when occluded
             if heel_vis >= 0.50 and heel_y < 0.92:
                 toe_vis = _safe_nanmean(win[:, toe_idx, 3], default=0.0)
                 toe_y = _safe_nanmean(win[:, toe_idx, 1], default=1.0)
                 if toe_vis >= 0.50 and toe_y < 0.92:
-                    return (win[:, heel_idx, :2] + win[:, toe_idx, :2]) / 2.0, "heel_toe", 1
-                return win[:, heel_idx, :2], "heel", 1
+                    return (win[:, heel_idx, :2] + win[:, toe_idx, :2]) / 2.0
+                return win[:, heel_idx, :2]
 
-            # Tier 2: Proximal Kinematic Fallback
-            elif ankle_vis >= 0.50 and ankle_y < 0.94:
-                return win[:, ankle_idx, :2], "ankle", 2
-            elif knee_vis >= 0.40 and knee_y < 0.96:
-                return win[:, knee_idx, :2], "knee", 2
+            if ankle_vis >= 0.50 and ankle_y < 0.94:
+                return win[:, ankle_idx, :2]
+            return win[:, knee_idx, :2]
 
-            # Tier 3: Severe Occlusion / Out of Frame
-            else:
-                return win[:, knee_idx, :2], "untracked", 3
-
-        l_pos, l_joint, l_tier = get_limb_pos("left")
-        r_pos, r_joint, r_tier = get_limb_pos("right")
-
-        tier_num = max(l_tier, r_tier)
-        if tier_num == 1:
-            confidence = StepConfidenceTier.TIER_1_HIGH.value
-            tracking_joint = "heel_toe"
-            quality_note = "Tier 1: Optimal distal foot tracking within camera frame."
-        elif tier_num == 2:
-            confidence = StepConfidenceTier.TIER_2_MODERATE.value
-            tracking_joint = f"L:{l_joint}, R:{r_joint}"
-            quality_note = (
-                f"Tier 2: Distal feet cropped/occluded; tracked via proximal kinematic fallback ({tracking_joint})."
-            )
-        else:
-            confidence = StepConfidenceTier.TIER_3_UNRELIABLE.value
-            tracking_joint = "untracked"
-            quality_note = (
-                "Tier 3: CRITICAL WARNING — Lower limbs severely occluded or outside camera field of view."
-            )
-            if self.raise_on_unreliable_step_tracking:
-                raise TrackingOcclusionError(
-                    "Severe tracking occlusion: Lower limbs outside camera frame during step evaluation."
-                )
+        l_pos = get_limb_pos("left")
+        r_pos = get_limb_pos("right")
 
         l_spd = np.linalg.norm(np.gradient(l_pos, axis=0), axis=1)
         r_spd = np.linalg.norm(np.gradient(r_pos, axis=0), axis=1)
@@ -479,33 +404,12 @@ class KinematicsExtractor:
             elif count == 0:
                 count = 1
 
-        return count, confidence, tracking_joint, quality_note
-
-    def _compute_turn_step_count(
-        self,
-        landmarks_seq: np.ndarray,
-        phases: Dict[TUGPhase, PhaseInterval],
-    ) -> Tuple[int, str, str, str]:
-        """Calculates the step count and 3-Tier confidence taken during the 180° mid-turn."""
-        turn_interval = phases.get(TUGPhase.MID_TURN)
-        if not turn_interval or turn_interval.duration <= 0.05:
-            return 1, StepConfidenceTier.TIER_3_UNRELIABLE.value, "untracked", "Turn interval too brief (< 0.05s)."
-
-        total_turn_steps, conf, joint, note = self._count_steps_in_window(
-            landmarks_seq=landmarks_seq,
-            sf=turn_interval.start_frame,
-            ef=turn_interval.end_frame,
-            prominence_factor=0.012,
-            refractory_sec=0.25,
-            is_turn=True,
-        )
-        return max(1, total_turn_steps), conf, joint, note
+        return count
 
     def _compute_cadence(
         self,
         landmarks_seq: np.ndarray,
         phases: Dict[TUGPhase, PhaseInterval],
-        turn_steps: int,
     ) -> Tuple[float, int]:
         """
         Calculates cadence in steps per minute (SPM) over active ambulation and total steps.
@@ -519,7 +423,7 @@ class KinematicsExtractor:
 
         walk_out_steps = 0
         if out_interval and out_interval.duration > 0.05:
-            steps, _, _, _ = self._count_steps_in_window(
+            walk_out_steps = self._count_steps_in_window(
                 landmarks_seq,
                 out_interval.start_frame,
                 out_interval.end_frame,
@@ -529,11 +433,24 @@ class KinematicsExtractor:
                 is_turn=False,
                 per_frame_torso_norm=True,
             )
-            walk_out_steps = steps
+
+        turn_steps = 1
+        if turn_interval and turn_interval.duration > 0.05:
+            turn_steps = max(
+                1,
+                self._count_steps_in_window(
+                    landmarks_seq,
+                    turn_interval.start_frame,
+                    turn_interval.end_frame,
+                    prominence_factor=0.012,
+                    refractory_sec=0.25,
+                    is_turn=True,
+                ),
+            )
 
         walk_in_steps = 0
         if in_interval and in_interval.duration > 0.05:
-            steps, _, _, _ = self._count_steps_in_window(
+            walk_in_steps = self._count_steps_in_window(
                 landmarks_seq,
                 in_interval.start_frame,
                 in_interval.end_frame,
@@ -543,7 +460,6 @@ class KinematicsExtractor:
                 is_turn=False,
                 per_frame_torso_norm=True,
             )
-            walk_in_steps = steps
 
         total_steps = walk_out_steps + turn_steps + walk_in_steps
 
@@ -605,7 +521,6 @@ def compute_kinematics(
     fps: float,
     standard_track_length_m: float = 3.0,
     assumed_torso_length_m: float = 0.50,
-    raise_on_unreliable_step_tracking: bool = False,
 ) -> KinematicMetrics:
     """
     Convenience function to extract all kinematic features.
@@ -618,8 +533,6 @@ def compute_kinematics(
         fps: Sampling frame rate.
         standard_track_length_m: Standard track distance (3.0 m).
         assumed_torso_length_m: Adult torso reference scale (0.50 m).
-        raise_on_unreliable_step_tracking: Whether to raise TrackingOcclusionError if Tier 3
-            occlusion occurs (default False).
 
     Returns:
         KinematicMetrics instance.
@@ -629,6 +542,5 @@ def compute_kinematics(
         fps=fps,
         standard_track_length_m=standard_track_length_m,
         assumed_torso_length_m=assumed_torso_length_m,
-        raise_on_unreliable_step_tracking=raise_on_unreliable_step_tracking,
     )
     return extractor.extract(landmarks_seq, timestamps, segmentation)

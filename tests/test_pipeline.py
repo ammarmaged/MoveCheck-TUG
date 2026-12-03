@@ -91,7 +91,6 @@ def sample_trial_result(tmp_path):
         walk_in_speed_mps=1.45,
         speed_ratio=0.97,
         cadence_steps_per_min=105.0,
-        turn_step_count=3,
         sts_rocking_attempts=0,
     )
 

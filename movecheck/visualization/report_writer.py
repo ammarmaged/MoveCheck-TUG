@@ -89,7 +89,6 @@ def generate_clinical_summary_text(metrics_data: Dict[str, Any]) -> str:
         f"  • Inbound Walk Speed    : {metrics_data.get('walk_in_speed_mps', 0.0):5.2f} m/s",
         f"  • Speed Ratio (In/Out)  : {metrics_data.get('speed_ratio', 0.0):5.2f}",
         f"  • Cadence               : {metrics_data.get('cadence_steps_per_min', 0.0):5.1f} steps/min",
-        f"  • Mid-Turn Steps (180° Turn Only): {metrics_data.get('turn_step_count', 0)} steps",
         f"  • Incomplete STS Rises  : {metrics_data.get('sts_rocking_attempts', 0)} rocking cycle(s)",
         "=" * 70,
         CLINICAL_DISCLAIMER,
@@ -111,14 +110,6 @@ def export_clinical_summary_html(metrics_data: Dict[str, Any], output_path: Unio
     """
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    conf_tier = metrics_data.get("turn_step_confidence", "HIGH")
-    if conf_tier == "HIGH":
-        conf_badge = '<span style="font-size:0.75rem; padding:2px 6px; border-radius:4px; font-weight:600; background:#c6f6d5; color:#22543d;">Tier 1: High</span>'
-    elif conf_tier == "MODERATE":
-        conf_badge = '<span style="font-size:0.75rem; padding:2px 6px; border-radius:4px; font-weight:600; background:#fefcbf; color:#744210;">Tier 2: Fallback</span>'
-    else:
-        conf_badge = '<span style="font-size:0.75rem; padding:2px 6px; border-radius:4px; font-weight:600; background:#fed7d7; color:#742a2a;">Tier 3: Unreliable</span>'
 
     html_content = f"""<!DOCTYPE html>
 <html lang="en">
@@ -201,7 +192,6 @@ def export_clinical_summary_html(metrics_data: Dict[str, Any], output_path: Unio
         <tr><td>Inbound Walking Speed</td><td class="val">{metrics_data.get('walk_in_speed_mps', 0.0):.2f} m/s</td></tr>
         <tr><td>Speed Ratio (In / Out)</td><td class="val">{metrics_data.get('speed_ratio', 0.0):.2f}</td></tr>
         <tr><td>Cadence</td><td class="val">{metrics_data.get('cadence_steps_per_min', 0.0):.1f} steps/min</td></tr>
-        <tr><td>Mid-Turn Steps (180° Turn Only)</td><td class="val">{metrics_data.get('turn_step_count', 0)} steps {conf_badge}</td></tr>
         <tr><td>Incomplete Chair Rises</td><td class="val">{metrics_data.get('sts_rocking_attempts', 0)}</td></tr>
       </table>
     </div>

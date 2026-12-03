@@ -10,8 +10,8 @@ Implements all metrics specified in the Thesis Plan (Evaluation Methodology):
 3. Frame-Level Multi-Class Phase Segmentation Metrics (Precision, Recall, F1-score across 5 subtasks).
 4. Clinical Biomarker Reliability:
    - Incomplete Chair Rises (N_STS rocking retries: Sensitivity, Specificity, Accuracy).
-   - Mid-Turn Step Count (N_turn: MAE, Exact Agreement, +/- 1 step Clinical Agreement).
    - Walking Speeds & Speed Ratio (MAE, RMSE, Pearson r).
+   - Spatiotemporal Gait Cadence (MAE, RMSE, % Error, Pearson r, ICC).
    - Viewpoint Classification Accuracy (Lateral vs. Corridor).
 
 Outputs:
@@ -528,32 +528,14 @@ def build_pdf_report(
     tn = cm.get("TN", 0)
     fp = cm.get("FP", 0)
 
-    t_dist = bio_m["turn_steps"].get(
-        "tier_distribution",
-        {"tier_1_high_count": 0, "tier_2_moderate_count": 0, "tier_3_unreliable_count": 0},
-    )
-    t1_c = t_dist.get("tier_1_high_count", 0)
-    t2_c = t_dist.get("tier_2_moderate_count", 0)
-    t3_c = t_dist.get("tier_3_unreliable_count", 0)
-    p1 = (t1_c / n_trials * 100.0) if n_trials > 0 else 0.0
-    p2 = (t2_c / n_trials * 100.0) if n_trials > 0 else 0.0
-    p3 = (t3_c / n_trials * 100.0) if n_trials > 0 else 0.0
-
     bio_html = f"""
-    <b>A. Mid-Turn Discrete Step Count (N_turn) & 3-Tier Quality Architecture:</b><br/>
-    &nbsp;&nbsp;• <b>Mean Absolute Error:</b> {bio_m['turn_steps']['mae_steps']} steps &nbsp;|&nbsp; 
-    <b>Exact Match:</b> {bio_m['turn_steps']['exact_agreement_pct']}% &nbsp;|&nbsp; 
-    <b>Clinical Agreement (within ±1 step):</b> <b>{bio_m['turn_steps']['clinical_agreement_plus_minus_1_step_pct']}%</b> &nbsp;|&nbsp; 
-    <b>Pearson r:</b> {bio_m['turn_steps']['pearson_r']}<br/>
-    &nbsp;&nbsp;• <b>3-Tier Quality Distribution:</b> Tier 1 (High - Full Distal Feet): {t1_c}/{n_trials} ({p1:.1f}%) &nbsp;|&nbsp; Tier 2 (Moderate - Proximal Fallback): {t2_c}/{n_trials} ({p2:.1f}%) &nbsp;|&nbsp; Tier 3 (Unreliable): {t3_c}/{n_trials} ({p3:.1f}%)<br/><br/>
-
-    <b>B. Incomplete Chair-Rise Rocking Retries (N_STS):</b><br/>
+    <b>A. Incomplete Chair-Rise Rocking Retries (N_STS):</b><br/>
     &nbsp;&nbsp;• <b>Overall Accuracy:</b> <b>{bio_m['chair_rise_rocking_retries']['overall_accuracy_pct']}%</b> &nbsp;|&nbsp; 
     <b>Sensitivity:</b> <b>{bio_m['chair_rise_rocking_retries']['sensitivity']}%</b> ({tp}/{tp+fn} struggling trials identified) &nbsp;|&nbsp; 
     <b>Specificity:</b> <b>{bio_m['chair_rise_rocking_retries']['specificity']}%</b> ({tn}/{tn+fp} normal stands cleared) &nbsp;|&nbsp; 
     <b>Count MAE:</b> {bio_m['chair_rise_rocking_retries']['count_mae']:.2f} attempts<br/><br/>
 
-    <b>C. Spatiotemporal Walking Speeds & Dynamics:</b><br/>
+    <b>B. Spatiotemporal Walking Speeds & Dynamics:</b><br/>
     &nbsp;&nbsp;• <b>Outbound Speed (V_out):</b> MAE = {bio_m['walking_dynamics']['v_outbound_mae_mps']} m/s (r = {bio_m['walking_dynamics']['v_outbound_r']}) &nbsp;|&nbsp; 
     <b>Inbound Speed (V_in):</b> MAE = {bio_m['walking_dynamics']['v_inbound_mae_mps']} m/s (r = {bio_m['walking_dynamics']['v_inbound_r']})<br/>
     &nbsp;&nbsp;• <b>Speed Ratio (V_in / V_out):</b> MAE = {bio_m['walking_dynamics']['speed_ratio_mae']} (r = {bio_m['walking_dynamics']['speed_ratio_r']})<br/><br/>
@@ -561,7 +543,7 @@ def build_pdf_report(
     if "cadence" in bio_m:
         cad = bio_m["cadence"]
         bio_html += f"""
-    <b>D. Spatiotemporal Gait Cadence (CAD):</b><br/>
+    <b>C. Spatiotemporal Gait Cadence (CAD):</b><br/>
     &nbsp;&nbsp;• <b>Mean Absolute Error:</b> {cad['cadence_mae_spm']:.2f} SPM &nbsp;|&nbsp; 
     <b>RMSE:</b> {cad['cadence_rmse_spm']:.2f} SPM &nbsp;|&nbsp; 
     <b>Percentage Error:</b> {cad['pct_error']:.1f}%<br/>
@@ -570,7 +552,7 @@ def build_pdf_report(
     <b>Mean Bias:</b> {cad['bias_spm']:+.2f} SPM (95% LoA: {cad['loa_95']})<br/><br/>
     """
 
-    vp_letter = "E" if "cadence" in bio_m else "D"
+    vp_letter = "D" if "cadence" in bio_m else "C"
     bio_html += f"""
     <b>{vp_letter}. Autonomous Viewpoint Mode Classification:</b><br/>
     &nbsp;&nbsp;• <b>Classification Accuracy:</b> <b>{bio_m['viewpoint_classification']['accuracy_pct']}%</b> ({bio_m['viewpoint_classification']['total_evaluated']}/{n_trials} trials accurately routed to Lateral vs. Corridor).
@@ -592,7 +574,6 @@ def build_pdf_report(
             Paragraph("<b>STS Pred</b>", th_style),
             Paragraph("<b>Turn True</b>", th_style),
             Paragraph("<b>Turn Pred</b>", th_style),
-            Paragraph("<b>Steps T/P</b>", th_style),
             Paragraph("<b>Cad T/P</b>", th_style),
             Paragraph("<b>Rock T/P</b>", th_style),
         ]
@@ -608,11 +589,6 @@ def build_pdf_report(
             diff_color = "#1A202C"
             diff_str = str(diff_val)
 
-        tier_raw = str(r.get("Step_Confidence", "HIGH")).upper()
-        tier_code = "T1" if tier_raw == "HIGH" else ("T2" if tier_raw == "MODERATE" else "T3")
-
-        steps_true_str = _safe_int(r.get("Steps_true"))
-        steps_pred_str = _safe_int(r.get("Steps_pred"))
         rock_true_str = _safe_int(r.get("Rocking_true"))
         rock_pred_str = _safe_int(r.get("Rocking_pred"))
 
@@ -630,17 +606,13 @@ def build_pdf_report(
             Paragraph(_safe_float(r.get("T_STS_pred")), td_style),
             Paragraph(_safe_float(r.get("T_turn_true")), td_style),
             Paragraph(_safe_float(r.get("T_turn_pred")), td_style),
-            Paragraph(
-                f"{steps_true_str} / {steps_pred_str} <font size='5.5' color='#4A5568'>({tier_code})</font>",
-                td_style,
-            ),
             Paragraph(f"<b>{cad_str}</b>", td_style),
             Paragraph(f"<b>{rock_true_str} / {rock_pred_str}</b>", td_style),
         ])
 
     comp_table = Table(
         comp_rows,
-        colWidths=[58, 38, 40, 40, 36, 38, 38, 38, 38, 50, 48, 42],
+        colWidths=[70, 44, 44, 44, 38, 40, 40, 40, 40, 56, 48],
     )
     comp_table.setStyle(
         TableStyle([
@@ -715,7 +687,7 @@ def main() -> None:
     EXPECTED_GT_COLS = [
         "Video_Filename", "View_Omega", "FPS", "Walkway_Distance_m",
         "F_start", "F_stand_end", "F_turn_start", "F_turn_end", "F_sit_start", "F_end",
-        "Mid_Turn_Steps_true", "Incomplete_Chair_Rises_true",
+        "Incomplete_Chair_Rises_true",
         "T_STS_true (s)", "T_walk1_true (s)", "T_turn_true (s)",
         "T_walk2_true (s)", "T_sit_true (s)", "T_total_true (s)",
         "Outbound_Speed_true (m/s)", "Inbound_Speed_true (m/s)", "Speed_Ratio_true",
@@ -841,16 +813,7 @@ def main() -> None:
     # -------------------------------------------------------------
     # 3. CLINICAL BIOMARKERS & KINEMATICS RELIABILITY
     # -------------------------------------------------------------
-    # A. Mid-Turn Steps
-    true_steps = merged["Mid_Turn_Steps_true"].values.astype(int)
-    pred_steps = merged["turn_step_count"].values.astype(int)
-    step_diff = pred_steps - true_steps
-    step_mae = float(np.mean(np.abs(step_diff)))
-    exact_step_acc = float(np.mean(step_diff == 0) * 100.0)
-    clin_step_acc = float(np.mean(np.abs(step_diff) <= 1) * 100.0)
-    step_r, _ = stats.pearsonr(true_steps, pred_steps) if n_trials > 1 else (1.0, 0.0)
-
-    # B. Incomplete Chair Rises (Rocking Retries)
+    # A. Incomplete Chair Rises (Rocking Retries)
     true_rises = merged["Incomplete_Chair_Rises_true"].values.astype(int)
     pred_rises = merged["sts_rocking_attempts"].values.astype(int)
     rise_mae = float(np.mean(np.abs(pred_rises - true_rises)))
@@ -923,17 +886,6 @@ def main() -> None:
     vp_acc = float(np.mean(vp_gt == vp_pred) * 100.0)
 
     biomarker_summary = {
-        "turn_steps": {
-            "mae_steps": round(step_mae, 2),
-            "exact_agreement_pct": round(exact_step_acc, 1),
-            "clinical_agreement_plus_minus_1_step_pct": round(clin_step_acc, 1),
-            "pearson_r": round(float(step_r), 3),
-            "tier_distribution": {
-                "tier_1_high_count": int(np.sum(merged.get("turn_step_confidence", "HIGH") == "HIGH")),
-                "tier_2_moderate_count": int(np.sum(merged.get("turn_step_confidence", "HIGH") == "MODERATE")),
-                "tier_3_unreliable_count": int(np.sum(merged.get("turn_step_confidence", "HIGH") == "UNRELIABLE")),
-            },
-        },
         "chair_rise_rocking_retries": {
             "sensitivity": round(float(sens) * 100.0, 1),
             "specificity": round(float(spec) * 100.0, 1),
@@ -1047,10 +999,6 @@ def main() -> None:
         "T_STS_pred": merged["t_sit_to_stand_sec"].round(2),
         "T_turn_true": merged["T_turn_true (s)"].round(2),
         "T_turn_pred": merged["t_mid_turn_sec"].round(2),
-        "Steps_true": merged["Mid_Turn_Steps_true"],
-        "Steps_pred": merged["turn_step_count"],
-        "Step_Confidence": merged.get("turn_step_confidence", "HIGH"),
-        "Tracking_Joint": merged.get("turn_step_tracking_joint", "heel_toe"),
         "Rocking_true": merged["Incomplete_Chair_Rises_true"],
         "Rocking_pred": merged["sts_rocking_attempts"],
     })
@@ -1119,32 +1067,19 @@ def main() -> None:
 
         # Table 4: Biomarkers
         f.write("## 4. Clinical Frailty Biomarker & Kinematic Reliability\n\n")
-        f.write("### A. Mid-Turn Discrete Step Count (N_turn) & 3-Tier Tracking Confidence\n")
-        f.write(f"- **Mean Absolute Error (MAE):** {step_mae:.2f} steps\n")
-        f.write(f"- **Exact Agreement Rate (delta_steps = 0):** {exact_step_acc:.1f}%\n")
-        f.write(f"- **Clinical Agreement (within ±1 step):** **{clin_step_acc:.1f}%**\n")
-        f.write(f"- **Correlation (r):** {float(step_r):.3f}\n")
-        tier_1 = int(np.sum(merged.get("turn_step_confidence", "HIGH") == "HIGH"))
-        tier_2 = int(np.sum(merged.get("turn_step_confidence", "HIGH") == "MODERATE"))
-        tier_3 = int(np.sum(merged.get("turn_step_confidence", "HIGH") == "UNRELIABLE"))
-        f.write("- **3-Tier Tracking Confidence Breakdown:**\n")
-        f.write(f"  - **Tier 1 (HIGH - Full Distal Foot Tracking):** {tier_1}/{n_trials} trials ({tier_1/n_trials*100:.1f}%)\n")
-        f.write(f"  - **Tier 2 (MODERATE - Proximal Ankle/Knee Fallback):** {tier_2}/{n_trials} trials ({tier_2/n_trials*100:.1f}%)\n")
-        f.write(f"  - **Tier 3 (UNRELIABLE - Severe Occlusion):** {tier_3}/{n_trials} trials ({tier_3/n_trials*100:.1f}%)\n\n")
-
-        f.write("### B. Incomplete Chair-Rise Rocking Retries (N_STS)\n")
+        f.write("### A. Incomplete Chair-Rise Rocking Retries (N_STS)\n")
         f.write(f"- **Classification Accuracy:** **{rise_acc:.1f}%**\n")
         f.write(f"- **Sensitivity (Struggling Rises Identified):** **{sens*100.0:.1f}%** ({tp}/{tp+fn})\n")
         f.write(f"- **Specificity (Normal Stands Correctly Cleared):** **{spec*100.0:.1f}%** ({tn}/{tn+fp})\n")
         f.write(f"- **Count Estimation MAE:** {rise_mae:.2f} attempts\n\n")
 
-        f.write("### C. Spatiotemporal Walking Speeds & Dynamics\n")
+        f.write("### B. Spatiotemporal Walking Speeds & Dynamics\n")
         f.write(f"- **Outbound Speed (V_out):** MAE = {v_out_mae:.2f} m/s (r = {v_out_r:.3f})\n")
         f.write(f"- **Inbound Speed (V_in):** MAE = {v_in_mae:.2f} m/s (r = {v_in_r:.3f})\n")
         f.write(f"- **Speed Ratio (V_in / V_out):** MAE = {ratio_mae:.2f} (r = {ratio_r:.3f})\n\n")
 
         if cad_summary:
-            f.write("### D. Spatiotemporal Gait Cadence (CAD in SPM)\n")
+            f.write("### C. Spatiotemporal Gait Cadence (CAD in SPM)\n")
             f.write(f"- **Evaluated Trials:** {cad_summary['annotated_trials']}/{n_trials} trials with annotated step ground truth\n")
             f.write(f"- **Mean Absolute Error (MAE):** **{cad_summary['cadence_mae_spm']:.2f} steps/min**\n")
             f.write(f"- **Root Mean Square Error (RMSE):** {cad_summary['cadence_rmse_spm']:.2f} steps/min\n")
@@ -1153,21 +1088,17 @@ def main() -> None:
             f.write(f"- **Reliability (ICC 2,1):** **{cad_summary['icc']:.3f}**\n")
             f.write(f"- **Mean Bias:** {cad_summary['bias_spm']:+.2f} SPM (95% LoA: {cad_summary['loa_95']})\n\n")
 
-        vp_letter = "E" if cad_summary else "D"
+        vp_letter = "D" if cad_summary else "C"
         f.write(f"### {vp_letter}. Autonomous Viewpoint Classification (Corridor vs. Lateral)\n")
         f.write(f"- **Classification Accuracy:** **{vp_acc:.1f}%** ({n_trials}/{n_trials} trials accurately routed without manual setup).\n\n")
 
         # Table 5: Per-Trial Breakdown
         f.write("## 5. Complete Per-Trial Breakdown (MoveCheck-TUG vs. Ground Truth)\n\n")
-        f.write("| Video | View | $T_{\\text{total}}$ True | $T_{\\text{total}}$ Pred | Diff (s) | $T_{\\text{STS}}$ True | $T_{\\text{STS}}$ Pred | $T_{\\text{turn}}$ True | $T_{\\text{turn}}$ Pred | Mid-Turn Steps (T/P) | Cadence (T/P SPM) | Rocking (T/P) |\n")
-        f.write("|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|\n")
+        f.write("| Video | View | $T_{\\text{total}}$ True | $T_{\\text{total}}$ Pred | Diff (s) | $T_{\\text{STS}}$ True | $T_{\\text{STS}}$ Pred | $T_{\\text{turn}}$ True | $T_{\\text{turn}}$ Pred | Cadence (T/P SPM) | Rocking (T/P) |\n")
+        f.write("|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|\n")
         for _, r in comp_df.iterrows():
             diff_val = r.get("Total_Error", 0.0)
             diff_str = f"{float(diff_val):+.2f} s" if pd.notna(diff_val) else "-"
-            tier_raw = str(r.get("Step_Confidence", "HIGH")).upper()
-            tier_code = "T1" if tier_raw == "HIGH" else ("T2" if tier_raw == "MODERATE" else "T3")
-            steps_t = _safe_int(r.get("Steps_true"))
-            steps_p = _safe_int(r.get("Steps_pred"))
             rock_t = _safe_int(r.get("Rocking_true"))
             rock_p = _safe_int(r.get("Rocking_pred"))
             cad_t = _safe_float(r.get("Cadence_true"), fmt="{:.0f}")
@@ -1178,7 +1109,7 @@ def main() -> None:
                 f"{_safe_float(r.get('T_total_true'))} s | {_safe_float(r.get('T_total_pred'))} s | "
                 f"{diff_str} | {_safe_float(r.get('T_STS_true'))} s | {_safe_float(r.get('T_STS_pred'))} s | "
                 f"{_safe_float(r.get('T_turn_true'))} s | {_safe_float(r.get('T_turn_pred'))} s | "
-                f"{steps_t} / {steps_p} ({tier_code}) | {cad_str} | {rock_t} / {rock_p} |\n"
+                f"{cad_str} | {rock_t} / {rock_p} |\n"
             )
         f.write("\n")
 
@@ -1199,7 +1130,6 @@ def main() -> None:
     print(f"Mid-Turn Duration MAE : {duration_stats[3]['mae_sec']:.2f} s (ICC: {duration_stats[3]['icc']:.3f})")
     print(f"Boundary Shift Mean   : {event_stats[0]['mean_temporal_shift_sec']:.2f}s (Start), {event_stats[3]['mean_temporal_shift_sec']:.2f}s (Turn End), {event_stats[5]['mean_temporal_shift_sec']:.2f}s (End)")
     print(f"Macro Phase F1-Score  : {macro_f1:.3f}")
-    print(f"Turn Steps Agreement  : {clin_step_acc:.1f}% (within ±1 step, MAE: {step_mae:.2f} steps)")
     if cad_summary:
         print(f"Cadence Accuracy      : MAE {cad_summary['cadence_mae_spm']:.1f} SPM (r={cad_summary['pearson_r']:.3f}, Error: {cad_summary['pct_error']:.1f}%) across {cad_summary['annotated_trials']} trials")
     else:
