@@ -46,3 +46,7 @@ pose:
   sharpen_weight: 0.35
   blur_kernel_size: [5, 5]
   blur_sigma: 1.0
+  # Tracking Validity Gate (rejects severe tracking collapse / inverted pose failures)
+  max_invalid_frame_rate: 0.05
+  max_burst_invalid_fraction: 0.60
+  max_valid_trunk_angle_deg: 95.0

@@ -17,10 +17,11 @@ from movecheck.calibration.viewpoint_classifier import ViewpointClassifier, View
 from movecheck.capture.video_reader import VideoReader
 from movecheck.metrics.duration import DurationMetrics, compute_duration_metrics
 from movecheck.metrics.kinematics import KinematicMetrics, compute_kinematics
-from movecheck.pose.pose_tracker import PoseTracker
+from movecheck.pose.pose_tracker import LandmarkIndex, PoseTracker
 from movecheck.segmentation.base_segmenter import BaseSegmenter, SegmentationResult, TUGPhase
 from movecheck.segmentation.corridor_segmenter import CorridorSegmenter
 from movecheck.segmentation.lateral_segmenter import LateralSegmenter
+from movecheck.signal_processing.normalizer import compute_trunk_angle
 from movecheck.visualization.overlay import render_annotated_video
 from movecheck.visualization.report_writer import (
     export_clinical_summary_html,
@@ -29,6 +30,10 @@ from movecheck.visualization.report_writer import (
     export_trial_json,
     generate_clinical_summary_text,
 )
+
+
+class TrackingQualityError(RuntimeError):
+    """Raised when pose tracking quality falls below clinical validity thresholds."""
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,9 @@ class TUGPipeline:
         self.sharpen_weight = 0.35
         self.blur_kernel_size = (5, 5)
         self.blur_sigma = 1.0
+        self.max_invalid_frame_rate: float = 0.05
+        self.max_burst_invalid_fraction: float = 0.60
+        self.max_valid_trunk_angle_deg: float = 95.0
 
         if self.config_path and self.config_path.is_file():
             self._load_config(self.config_path)
@@ -170,6 +178,15 @@ class TUGPipeline:
         blur_ksize = pose_cfg.get("blur_kernel_size", self.blur_kernel_size)
         self.blur_kernel_size = (int(blur_ksize[0]), int(blur_ksize[1]))
         self.blur_sigma = float(pose_cfg.get("blur_sigma", self.blur_sigma))
+        self.max_invalid_frame_rate = float(
+            pose_cfg.get("max_invalid_frame_rate", self.max_invalid_frame_rate)
+        )
+        self.max_burst_invalid_fraction = float(
+            pose_cfg.get("max_burst_invalid_fraction", self.max_burst_invalid_fraction)
+        )
+        self.max_valid_trunk_angle_deg = float(
+            pose_cfg.get("max_valid_trunk_angle_deg", self.max_valid_trunk_angle_deg)
+        )
 
     def _build_tracker(self, running_mode: str, video_fps: float) -> PoseTracker:
         """Instantiates a PoseTracker configured with current pipeline settings."""
@@ -223,6 +240,62 @@ class TUGPipeline:
                         calibration_profile = buffer.compute_profile()
 
         return np.array(all_landmarks), np.array(timestamps), calibration_profile, nan_count
+
+    def _validate_pose_sequence(self, landmarks_seq: np.ndarray, fps: float) -> None:
+        """Rejects trials with severe pose dropouts, off-screen hips, or inverted torsos."""
+        total_frames = len(landmarks_seq)
+        if total_frames == 0:
+            raise TrackingQualityError("Tracking invalid: video contains 0 pose frames.")
+
+        dropout_count = 0
+        oob_hip_count = 0
+        inverted_trunk_count = 0
+        invalid_mask = np.zeros(total_frames, dtype=bool)
+
+        for idx, lm in enumerate(landmarks_seq):
+            trunk_angle = compute_trunk_angle(lm)
+            if np.isnan(lm).all() or np.isnan(trunk_angle):
+                dropout_count += 1
+                invalid_mask[idx] = True
+                continue
+
+            mid_hip_y = float(
+                (lm[LandmarkIndex.LEFT_HIP, 1] + lm[LandmarkIndex.RIGHT_HIP, 1]) * 0.5
+            )
+            if mid_hip_y < 0.0 or mid_hip_y > 1.02:
+                oob_hip_count += 1
+                invalid_mask[idx] = True
+            elif abs(trunk_angle) > self.max_valid_trunk_angle_deg:
+                inverted_trunk_count += 1
+                invalid_mask[idx] = True
+
+        invalid_count = int(invalid_mask.sum())
+        invalid_rate = invalid_count / total_frames
+
+        effective_fps = fps if fps > 0.0 else 30.0
+        window_size = max(1, min(total_frames, int(round(effective_fps))))
+        max_window_invalid = int(
+            np.convolve(
+                invalid_mask.astype(np.int32),
+                np.ones(window_size, dtype=np.int32),
+                mode="valid",
+            ).max()
+        )
+        max_burst_fraction = max_window_invalid / window_size
+
+        if (
+            invalid_rate > self.max_invalid_frame_rate
+            or max_burst_fraction >= self.max_burst_invalid_fraction
+        ):
+            raise TrackingQualityError(
+                "System not valid for this video due to low tracking quality: "
+                f"{invalid_count}/{total_frames} invalid frames ({invalid_rate * 100:.1f}%, "
+                f"limit {self.max_invalid_frame_rate * 100:.1f}%; "
+                f"dropouts={dropout_count}, off_screen_hips={oob_hip_count}, "
+                f"inverted_trunk={inverted_trunk_count}), "
+                f"peak 1s burst={max_window_invalid}/{window_size} "
+                f"({max_burst_fraction * 100:.1f}%, limit {self.max_burst_invalid_fraction * 100:.1f}%)."
+            )
 
     def process_video(
         self,
@@ -311,6 +384,8 @@ class TUGPipeline:
                 f"Video too short or unreadable: Contains {len(landmarks_arr)} frames, "
                 f"need at least {self.resting_window_frames} valid resting frames for State 0 calibration."
             )
+
+        self._validate_pose_sequence(landmarks_arr, fps=reader.fps)
 
         vp = calibration_profile.viewpoint
         if verbose:

@@ -295,6 +295,46 @@ def test_cadence_proximal_ankle_fallback(mock_profile, mock_segmentation_result)
     assert kin.cadence_steps_per_min > 0.0
 
 
+def test_lateral_walking_speed_uses_standard_track_length(mock_segmentation_result):
+    """Verify Lateral viewpoint uses standardized 3.0 m track length identically to Corridor."""
+    lateral_profile = CalibrationProfile(
+        baseline_torso_length=0.20,
+        baseline_hip_y=0.60,
+        hip_y_mad=0.01,
+        baseline_trunk_angle=5.0,
+        trunk_angle_mad=0.5,
+        hip_start_threshold=0.55,
+        trunk_start_threshold=10.0,
+        viewpoint=ViewpointClassificationResult(
+            mode=ViewpointMode.LATERAL,
+            omega=0.5,
+            r_shoulder=0.10,
+            r_thigh=0.20,
+        ),
+    )
+    n_frames = 300
+    fps = 30.0
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+    landmarks[:, LandmarkIndex.LEFT_SHOULDER] = [0.45, 0.40, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_SHOULDER] = [0.55, 0.40, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HIP] = [0.47, 0.60, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HIP] = [0.53, 0.60, 0.0, 1.0]
+
+    # Walk-Out and Walk-Back are 2.0 s each in mock_segmentation_result -> 3.0 / 2.0 = 1.5 m/s
+    kin = compute_kinematics(
+        landmarks_seq=landmarks,
+        timestamps=timestamps,
+        segmentation=mock_segmentation_result,
+        profile=lateral_profile,
+        fps=fps,
+        standard_track_length_m=3.0,
+    )
+    assert kin.walk_out_speed_mps == pytest.approx(1.5, abs=1e-3)
+    assert kin.walk_in_speed_mps == pytest.approx(1.5, abs=1e-3)
+    assert kin.speed_ratio == pytest.approx(1.0, abs=1e-3)
+
+
 def test_corridor_cadence_per_frame_torso_norm_and_stride_spacing(mock_profile):
     """Verify far-field small steps are detected and same-leg jitter double-peaks are rejected."""
     fps = 30.0

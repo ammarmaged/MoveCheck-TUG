@@ -8,7 +8,7 @@ Biomechanical kinematic feature extraction for Timed Up and Go (TUG):
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from scipy import signal
 
@@ -81,14 +81,15 @@ class KinematicsExtractor:
         self,
         profile: CalibrationProfile,
         fps: float,
-        standard_track_length_m: float = 3.0,
+        standard_track_length_m: Optional[float] = 3.0,
         assumed_torso_length_m: float = 0.50,
     ) -> None:
         """
         Args:
             profile: Baseline CalibrationProfile from State 0.
             fps: Video frame rate.
-            standard_track_length_m: Clinical 3-meter walking distance.
+            standard_track_length_m: Clinical 3-meter walking distance (set None to use
+                torso-calibrated lateral displacement).
             assumed_torso_length_m: Anthropometric adult seated torso length in meters (~0.50 m).
         """
         self.profile = profile
@@ -184,39 +185,25 @@ class KinematicsExtractor:
         """Calculates V_walk_out, V_walk_in (m/s) and Speed Ratio."""
         out_interval = phases.get(TUGPhase.WALK_OUT)
         in_interval = phases.get(TUGPhase.WALK_BACK)
-
         mode = self.profile.viewpoint.mode
 
-        v_out = 0.0
-        v_in = 0.0
-
-        if out_interval and out_interval.duration > 0.05:
+        def interval_speed(interval: Optional[PhaseInterval]) -> float:
+            if not interval or interval.duration <= 0.05:
+                return 0.0
+            if self.track_length_m is not None and self.track_length_m > 0:
+                # Standardized TUG walkway distance applies consistently across both views
+                return float(self.track_length_m / interval.duration)
             if mode == ViewpointMode.LATERAL:
-                end_f = min(out_interval.end_frame, len(filt_hip_x) - 1)
-                start_f = min(out_interval.start_frame, len(filt_hip_x) - 1)
+                end_f = min(interval.end_frame, len(filt_hip_x) - 1)
+                start_f = min(interval.start_frame, len(filt_hip_x) - 1)
                 dx_norm = abs(filt_hip_x[end_f] - filt_hip_x[start_f])
-                dist_m = dx_norm * self.meters_per_norm_unit
-                # If calibrated distance is too small/large due to framing, bound with standard 3m track
-                dist_m = max(dist_m, 0.5)
-                v_out = float(dist_m / out_interval.duration)
-            else:
-                # Corridor mode: 3-meter standardized corridor track
-                v_out = float(self.track_length_m / out_interval.duration)
+                dist_m = max(dx_norm * self.meters_per_norm_unit, 0.5)
+                return float(dist_m / interval.duration)
+            return 0.0
 
-        if in_interval and in_interval.duration > 0.05:
-            if mode == ViewpointMode.LATERAL:
-                end_f = min(in_interval.end_frame, len(filt_hip_x) - 1)
-                start_f = min(in_interval.start_frame, len(filt_hip_x) - 1)
-                dx_norm = abs(filt_hip_x[end_f] - filt_hip_x[start_f])
-                dist_m = dx_norm * self.meters_per_norm_unit
-                dist_m = max(dist_m, 0.5)
-                v_in = float(dist_m / in_interval.duration)
-            else:
-                v_in = float(self.track_length_m / in_interval.duration)
-
-        # Cap realistic clinical speeds to [0.05, 3.5] m/s
-        v_out = float(np.clip(v_out, 0.0, 3.5))
-        v_in = float(np.clip(v_in, 0.0, 3.5))
+        # Cap realistic clinical speeds to [0.0, 3.5] m/s
+        v_out = float(np.clip(interval_speed(out_interval), 0.0, 3.5))
+        v_in = float(np.clip(interval_speed(in_interval), 0.0, 3.5))
 
         speed_ratio = float(v_in / v_out) if v_out > 0.05 else 1.0
         speed_ratio = float(np.clip(speed_ratio, 0.1, 5.0))
@@ -519,7 +506,7 @@ def compute_kinematics(
     segmentation: SegmentationResult,
     profile: CalibrationProfile,
     fps: float,
-    standard_track_length_m: float = 3.0,
+    standard_track_length_m: Optional[float] = 3.0,
     assumed_torso_length_m: float = 0.50,
 ) -> KinematicMetrics:
     """

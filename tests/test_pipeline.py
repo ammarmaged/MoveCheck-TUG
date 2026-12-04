@@ -15,7 +15,7 @@ from movecheck.calibration.viewpoint_classifier import (
 )
 from movecheck.metrics.duration import DurationMetrics
 from movecheck.metrics.kinematics import KinematicMetrics
-from movecheck.pipeline import TUGPipeline, TUGTrialResult
+from movecheck.pipeline import TrackingQualityError, TUGPipeline, TUGTrialResult
 from movecheck.segmentation.base_segmenter import (
     PhaseInterval,
     SegmentationResult,
@@ -117,6 +117,9 @@ def test_pipeline_config_loading():
     assert pipeline.min_detection_confidence == 0.50
     assert pipeline.min_tracking_confidence == 0.50
     assert pipeline.fallback_dropout_threshold == 0.03
+    assert pipeline.max_invalid_frame_rate == 0.05
+    assert pipeline.max_burst_invalid_fraction == 0.60
+    assert pipeline.max_valid_trunk_angle_deg == 95.0
     assert pipeline.enhance_pose_contrast == "auto"
     assert pipeline.auto_fallback_vis_threshold == 0.50
     assert pipeline.clahe_clip_limit == 2.5
@@ -244,3 +247,56 @@ def test_pipeline_auto_escalates_only_on_high_dropouts(tmp_path, sample_trial_re
     res_rescued = pipeline.process_video(dummy_video, verbose=False)
     assert modes_called == ["image", "video"]
     assert np.allclose(res_rescued.landmarks_seq, lms_video)
+
+
+def _make_upright_landmarks(n_frames: int = 300) -> np.ndarray:
+    """Builds upright synthetic MediaPipe pose frames inside valid frame bounds."""
+    lms = np.zeros((n_frames, 33, 4), dtype=np.float32)
+    lms[:, [11, 12], 0] = 0.50
+    lms[:, [11, 12], 1] = 0.35
+    lms[:, [23, 24], 0] = 0.50
+    lms[:, [23, 24], 1] = 0.60
+    lms[:, :, 3] = 0.99
+    return lms
+
+
+def test_tracking_validity_gate_accepts_minor_noise():
+    pipeline = TUGPipeline(config_path="configs/default_config.yaml")
+    lms = _make_upright_landmarks(300)
+    # 6 scattered NaNs (2.0% total, max 1 per 30-frame window) -> should pass
+    for idx in (10, 60, 110, 160, 210, 260):
+        lms[idx] = np.nan
+
+    pipeline._validate_pose_sequence(lms, fps=30.0)
+
+
+def test_tracking_validity_gate_rejects_high_invalid_rate():
+    pipeline = TUGPipeline(config_path="configs/default_config.yaml")
+    lms = _make_upright_landmarks(300)
+
+    # Spread >5% corrupted frames across NaNs, off-screen hips, and upside-down trunk inversions
+    for idx in range(0, 180, 15):  # 12 frames = 4.0% NaNs
+        lms[idx] = np.nan
+    for idx in range(5, 80, 15):  # 5 frames = inverted torso (shoulders below hips -> 180 deg)
+        lms[idx, [11, 12], 1] = 0.75
+        lms[idx, [23, 24], 1] = 0.45
+    lms[250, [23, 24], 1] = 1.44  # 1 frame off-screen hip (> 1.02)
+
+    with pytest.raises(TrackingQualityError, match="System not valid") as exc_info:
+        pipeline._validate_pose_sequence(lms, fps=30.0)
+
+    msg = str(exc_info.value)
+    assert "dropouts=12" in msg
+    assert "off_screen_hips=1" in msg
+    assert "inverted_trunk=5" in msg
+
+
+def test_tracking_validity_gate_rejects_dense_burst():
+    pipeline = TUGPipeline(config_path="configs/default_config.yaml")
+    lms = _make_upright_landmarks(600)
+
+    # Only 19/600 = 3.2% total invalid frames, but 19/30 = 63.3% within one 1s window
+    lms[200:219] = np.nan
+
+    with pytest.raises(TrackingQualityError, match="peak 1s burst=19/30"):
+        pipeline._validate_pose_sequence(lms, fps=30.0)
