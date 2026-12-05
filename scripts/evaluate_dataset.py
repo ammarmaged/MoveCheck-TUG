@@ -699,8 +699,12 @@ def main() -> None:
 
     pred_df = pd.read_csv(cohort_path)
     failed_trials = []
+    err_mask = pd.Series(False, index=pred_df.index)
     if "error" in pred_df.columns:
-        err_mask = pred_df["error"].notna() & (pred_df["error"].astype(str).str.strip() != "")
+        err_mask = err_mask | (pred_df["error"].notna() & (pred_df["error"].astype(str).str.strip() != ""))
+    if "tracking_valid" in pred_df.columns:
+        err_mask = err_mask | (pred_df["tracking_valid"].astype(str).str.lower() == "false")
+    if err_mask.any():
         failed_trials = pred_df.loc[err_mask, "video_name"].astype(str).tolist()
         pred_df = pred_df[~err_mask].copy()
 

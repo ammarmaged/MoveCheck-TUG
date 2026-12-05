@@ -104,7 +104,7 @@ def main() -> None:
     )
 
     try:
-        pipeline.process_video(
+        result = pipeline.process_video(
             video_path=video_path,
             save_overlay=save_overlay,
             save_csv=save_csv,
@@ -114,6 +114,8 @@ def main() -> None:
             output_dir=args.output_dir,
             verbose=not args.quiet,
         )
+        if not result.tracking_valid and result.tracking_quality is not None:
+            print(f"\n[WARNING] {result.tracking_quality.reason}", file=sys.stderr)
     except Exception as exc:
         print(f"\n[ERROR] Trial processing failed: {exc}", file=sys.stderr)
         sys.exit(1)

@@ -66,34 +66,78 @@ def export_trial_json(metrics_data: Dict[str, Any], output_path: Union[str, Path
     return output_path
 
 
+def _fmt_num(value: Any, fmt: str = ".2f", suffix: str = "") -> str:
+    """Formats numeric metric values safely, falling back to N/A when missing."""
+    if value is None:
+        return "N/A"
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return "N/A"
+    if np.isnan(num):
+        return "N/A"
+    return f"{num:{fmt}}{suffix}"
+
+
+def _tracking_status_line(metrics_data: Dict[str, Any]) -> str:
+    """Formats a concise single-line tracking validity summary."""
+    status = str(metrics_data.get("tracking_status") or ("VALID" if metrics_data.get("tracking_valid", True) else "INVALID")).upper()
+    inv_cnt = metrics_data.get("invalid_frame_count")
+    tot_cnt = metrics_data.get("total_frames")
+    inv_pct = metrics_data.get("invalid_frame_pct")
+    burst_pct = metrics_data.get("peak_burst_pct")
+    if inv_cnt is not None and tot_cnt:
+        return (
+            f"{status} ({int(inv_cnt)}/{int(tot_cnt)} invalid = "
+            f"{_fmt_num(inv_pct, '.1f', '%')}, peak 1s burst = {_fmt_num(burst_pct, '.1f', '%')})"
+        )
+    return status
+
+
 def generate_clinical_summary_text(metrics_data: Dict[str, Any]) -> str:
     """Formats an Objective Clinical Mobility Summary Card in plaintext / Markdown."""
+    is_valid = bool(metrics_data.get("tracking_valid", True))
+    omega = metrics_data.get("viewpoint_omega")
+    omega_str = f"{float(omega):.2f}" if omega is not None else "N/A"
     lines = [
         "=" * 70,
         " MOVECHECK-TUG : CLINICAL MOBILITY SUMMARY CARD",
         "=" * 70,
         f"Trial Recording  : {metrics_data.get('video_name', 'Unknown')}",
         f"Processed Date   : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        f"Camera Viewpoint : {metrics_data.get('viewpoint_mode', '').upper()} (Omega = {metrics_data.get('viewpoint_omega', 0.0):.2f})",
+        f"Camera Viewpoint : {str(metrics_data.get('viewpoint_mode', 'unknown')).upper()} (Omega = {omega_str})",
+        f"Tracking Quality : {_tracking_status_line(metrics_data)}",
         "-" * 70,
-        "TEMPORAL SUBTASK PROFILE (Total Elapsed Time):",
-        f"  • Total TUG Duration   : {metrics_data.get('total_duration_sec', 0.0):5.2f} s",
-        f"  • Sit-to-Stand (Phase 1): {metrics_data.get('t_sit_to_stand_sec', 0.0):5.2f} s ({metrics_data.get('pct_sit_to_stand', 0.0):4.1f}%)",
-        f"  • Walk-Out     (Phase 2): {metrics_data.get('t_walk_out_sec', 0.0):5.2f} s ({metrics_data.get('pct_walk_out', 0.0):4.1f}%)",
-        f"  • 180° Turn    (Phase 3): {metrics_data.get('t_mid_turn_sec', 0.0):5.2f} s ({metrics_data.get('pct_mid_turn', 0.0):4.1f}%)",
-        f"  • Walk-In      (Phase 4): {metrics_data.get('t_walk_in_sec', 0.0):5.2f} s ({metrics_data.get('pct_walk_in', 0.0):4.1f}%)",
-        f"  • Stand-to-Sit (Phase 5): {metrics_data.get('t_stand_to_sit_sec', 0.0):5.2f} s ({metrics_data.get('pct_stand_to_sit', 0.0):4.1f}%)",
-        "-" * 70,
-        "SPATIOTEMPORAL & KINEMATIC BIOMARKERS:",
-        f"  • Outbound Walk Speed   : {metrics_data.get('walk_out_speed_mps', 0.0):5.2f} m/s",
-        f"  • Inbound Walk Speed    : {metrics_data.get('walk_in_speed_mps', 0.0):5.2f} m/s",
-        f"  • Speed Ratio (In/Out)  : {metrics_data.get('speed_ratio', 0.0):5.2f}",
-        f"  • Cadence               : {metrics_data.get('cadence_steps_per_min', 0.0):5.1f} steps/min",
-        f"  • Incomplete STS Rises  : {metrics_data.get('sts_rocking_attempts', 0)} rocking cycle(s)",
+    ]
+    if not is_valid:
+        lines.extend([
+            "SYSTEM VALIDITY NOTICE:",
+            f"  • Status  : SYSTEM NOT VALID FOR THIS VIDEO",
+            f"  • Details : {metrics_data.get('tracking_quality_note') or metrics_data.get('error', 'Low tracking quality.')}",
+            "  • Metrics : Subtask durations, walking speeds, and cadence are withheld.",
+        ])
+    else:
+        lines.extend([
+            "TEMPORAL SUBTASK PROFILE (Total Elapsed Time):",
+            f"  • Total TUG Duration   : {metrics_data.get('total_duration_sec', 0.0):5.2f} s",
+            f"  • Sit-to-Stand (Phase 1): {metrics_data.get('t_sit_to_stand_sec', 0.0):5.2f} s ({metrics_data.get('pct_sit_to_stand', 0.0):4.1f}%)",
+            f"  • Walk-Out     (Phase 2): {metrics_data.get('t_walk_out_sec', 0.0):5.2f} s ({metrics_data.get('pct_walk_out', 0.0):4.1f}%)",
+            f"  • 180° Turn    (Phase 3): {metrics_data.get('t_mid_turn_sec', 0.0):5.2f} s ({metrics_data.get('pct_mid_turn', 0.0):4.1f}%)",
+            f"  • Walk-In      (Phase 4): {metrics_data.get('t_walk_in_sec', 0.0):5.2f} s ({metrics_data.get('pct_walk_in', 0.0):4.1f}%)",
+            f"  • Stand-to-Sit (Phase 5): {metrics_data.get('t_stand_to_sit_sec', 0.0):5.2f} s ({metrics_data.get('pct_stand_to_sit', 0.0):4.1f}%)",
+            "-" * 70,
+            "SPATIOTEMPORAL & KINEMATIC BIOMARKERS:",
+            f"  • Outbound Walk Speed   : {metrics_data.get('walk_out_speed_mps', 0.0):5.2f} m/s",
+            f"  • Inbound Walk Speed    : {metrics_data.get('walk_in_speed_mps', 0.0):5.2f} m/s",
+            f"  • Speed Ratio (In/Out)  : {metrics_data.get('speed_ratio', 0.0):5.2f}",
+            f"  • Cadence               : {metrics_data.get('cadence_steps_per_min', 0.0):5.1f} steps/min",
+            f"  • Incomplete STS Rises  : {metrics_data.get('sts_rocking_attempts', 0)} rocking cycle(s)",
+        ])
+    lines.extend([
         "=" * 70,
         CLINICAL_DISCLAIMER,
         "=" * 70,
-    ]
+    ])
     return "\n".join(lines)
 
 
@@ -110,6 +154,53 @@ def export_clinical_summary_html(metrics_data: Dict[str, Any], output_path: Unio
     """
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    is_valid = bool(metrics_data.get("tracking_valid", True))
+    tracking_summary = _tracking_status_line(metrics_data)
+    omega = metrics_data.get("viewpoint_omega")
+    omega_str = _fmt_num(omega, ".2f")
+    badge_bg = "#dcfce7" if is_valid else "#fee2e2"
+    badge_fg = "#166534" if is_valid else "#991b1b"
+
+    if is_valid:
+        body_section = f"""
+  <div class="grid">
+    <div>
+      <div class="section-title">Temporal Subtasks Breakdown</div>
+      <table>
+        <tr><th>Subtask Phase</th><th style="text-align:right">Time (s)</th><th style="text-align:right">Ratio</th></tr>
+        <tr><td>1. Sit-to-Stand</td><td class="val">{_fmt_num(metrics_data.get('t_sit_to_stand_sec'), '.2f', ' s')}</td><td class="val">{_fmt_num(metrics_data.get('pct_sit_to_stand'), '.1f', '%')}</td></tr>
+        <tr><td>2. Walk-Out</td><td class="val">{_fmt_num(metrics_data.get('t_walk_out_sec'), '.2f', ' s')}</td><td class="val">{_fmt_num(metrics_data.get('pct_walk_out'), '.1f', '%')}</td></tr>
+        <tr><td>3. 180° Turn</td><td class="val">{_fmt_num(metrics_data.get('t_mid_turn_sec'), '.2f', ' s')}</td><td class="val">{_fmt_num(metrics_data.get('pct_mid_turn'), '.1f', '%')}</td></tr>
+        <tr><td>4. Walk-In</td><td class="val">{_fmt_num(metrics_data.get('t_walk_in_sec'), '.2f', ' s')}</td><td class="val">{_fmt_num(metrics_data.get('pct_walk_in'), '.1f', '%')}</td></tr>
+        <tr><td>5. Stand-to-Sit</td><td class="val">{_fmt_num(metrics_data.get('t_stand_to_sit_sec'), '.2f', ' s')}</td><td class="val">{_fmt_num(metrics_data.get('pct_stand_to_sit'), '.1f', '%')}</td></tr>
+        <tr class="total-row"><td>Total Duration</td><td class="val">{_fmt_num(metrics_data.get('total_duration_sec'), '.2f', ' s')}</td><td class="val">100.0%</td></tr>
+      </table>
+    </div>
+    <div>
+      <div class="section-title">Biomechanical Kinematics</div>
+      <table>
+        <tr><th>Kinematic Biomarker</th><th style="text-align:right">Measurement</th></tr>
+        <tr><td>Outbound Walking Speed</td><td class="val">{_fmt_num(metrics_data.get('walk_out_speed_mps'), '.2f', ' m/s')}</td></tr>
+        <tr><td>Inbound Walking Speed</td><td class="val">{_fmt_num(metrics_data.get('walk_in_speed_mps'), '.2f', ' m/s')}</td></tr>
+        <tr><td>Speed Ratio (In / Out)</td><td class="val">{_fmt_num(metrics_data.get('speed_ratio'), '.2f')}</td></tr>
+        <tr><td>Cadence</td><td class="val">{_fmt_num(metrics_data.get('cadence_steps_per_min'), '.1f', ' steps/min')}</td></tr>
+        <tr><td>Incomplete Chair Rises</td><td class="val">{metrics_data.get('sts_rocking_attempts', 0)}</td></tr>
+      </table>
+    </div>
+  </div>
+"""
+    else:
+        detail_msg = metrics_data.get("tracking_quality_note") or metrics_data.get("error") or "Pose tracking failed validity thresholds."
+        body_section = f"""
+  <div style="padding: 18px 20px; background: #fef2f2; border: 1px solid #fecaca; border-left: 5px solid #dc2626; border-radius: 8px; margin-bottom: 20px; color: #7f1d1d;">
+    <div style="font-size: 16px; font-weight: 700; margin-bottom: 8px;">SYSTEM NOT VALID FOR THIS VIDEO</div>
+    <div style="font-size: 14px; line-height: 1.5; margin-bottom: 10px;">{detail_msg}</div>
+    <div style="font-size: 13px; color: #991b1b;">
+      Clinical subtask durations, walking speeds, and cadence are intentionally withheld so unreliable pose tracking is not reported as valid clinical output.
+    </div>
+  </div>
+"""
 
     html_content = f"""<!DOCTYPE html>
 <html lang="en">
@@ -135,7 +226,7 @@ def export_clinical_summary_html(metrics_data: Dict[str, Any], output_path: Unio
     border: 1px solid #e2e8f0;
   }}
   h1 {{ font-size: 22px; color: #0f172a; margin-top: 0; margin-bottom: 6px; }}
-  .subtitle {{ font-size: 14px; color: #64748b; margin-bottom: 20px; }}
+  .subtitle {{ font-size: 14px; color: #64748b; margin-bottom: 20px; line-height: 1.8; }}
   .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }}
   .section-title {{
     font-size: 15px; font-weight: 600; color: #334155;
@@ -150,6 +241,10 @@ def export_clinical_summary_html(metrics_data: Dict[str, Any], output_path: Unio
   .badge {{
     display: inline-block; padding: 4px 10px; border-radius: 20px;
     font-size: 12px; font-weight: 600; background: #e0f2fe; color: #0284c7;
+  }}
+  .status-badge {{
+    display: inline-block; padding: 4px 10px; border-radius: 20px;
+    font-size: 12px; font-weight: 600; background: {badge_bg}; color: {badge_fg};
   }}
   .disclaimer-box {{
     margin-top: 24px;
@@ -168,35 +263,10 @@ def export_clinical_summary_html(metrics_data: Dict[str, Any], output_path: Unio
 <div class="card">
   <h1>MoveCheck-TUG Assistive Screening Report</h1>
   <div class="subtitle">
-    Trial: <strong>{metrics_data.get('video_name', 'N/A')}</strong> | View: <span class="badge">{metrics_data.get('viewpoint_mode', '').upper()} (Ω={metrics_data.get('viewpoint_omega', 0.0):.2f})</span> | Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}
+    Trial: <strong>{metrics_data.get('video_name', 'N/A')}</strong> | View: <span class="badge">{str(metrics_data.get('viewpoint_mode', 'unknown')).upper()} (Ω={omega_str})</span> | Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}<br>
+    Tracking: <span class="status-badge">{tracking_summary}</span>
   </div>
-
-  <div class="grid">
-    <div>
-      <div class="section-title">Temporal Subtasks Breakdown</div>
-      <table>
-        <tr><th>Subtask Phase</th><th style="text-align:right">Time (s)</th><th style="text-align:right">Ratio</th></tr>
-        <tr><td>1. Sit-to-Stand</td><td class="val">{metrics_data.get('t_sit_to_stand_sec', 0.0):.2f} s</td><td class="val">{metrics_data.get('pct_sit_to_stand', 0.0):.1f}%</td></tr>
-        <tr><td>2. Walk-Out</td><td class="val">{metrics_data.get('t_walk_out_sec', 0.0):.2f} s</td><td class="val">{metrics_data.get('pct_walk_out', 0.0):.1f}%</td></tr>
-        <tr><td>3. 180° Turn</td><td class="val">{metrics_data.get('t_mid_turn_sec', 0.0):.2f} s</td><td class="val">{metrics_data.get('pct_mid_turn', 0.0):.1f}%</td></tr>
-        <tr><td>4. Walk-In</td><td class="val">{metrics_data.get('t_walk_in_sec', 0.0):.2f} s</td><td class="val">{metrics_data.get('pct_walk_in', 0.0):.1f}%</td></tr>
-        <tr><td>5. Stand-to-Sit</td><td class="val">{metrics_data.get('t_stand_to_sit_sec', 0.0):.2f} s</td><td class="val">{metrics_data.get('pct_stand_to_sit', 0.0):.1f}%</td></tr>
-        <tr class="total-row"><td>Total Duration</td><td class="val">{metrics_data.get('total_duration_sec', 0.0):.2f} s</td><td class="val">100.0%</td></tr>
-      </table>
-    </div>
-    <div>
-      <div class="section-title">Biomechanical Kinematics</div>
-      <table>
-        <tr><th>Kinematic Biomarker</th><th style="text-align:right">Measurement</th></tr>
-        <tr><td>Outbound Walking Speed</td><td class="val">{metrics_data.get('walk_out_speed_mps', 0.0):.2f} m/s</td></tr>
-        <tr><td>Inbound Walking Speed</td><td class="val">{metrics_data.get('walk_in_speed_mps', 0.0):.2f} m/s</td></tr>
-        <tr><td>Speed Ratio (In / Out)</td><td class="val">{metrics_data.get('speed_ratio', 0.0):.2f}</td></tr>
-        <tr><td>Cadence</td><td class="val">{metrics_data.get('cadence_steps_per_min', 0.0):.1f} steps/min</td></tr>
-        <tr><td>Incomplete Chair Rises</td><td class="val">{metrics_data.get('sts_rocking_attempts', 0)}</td></tr>
-      </table>
-    </div>
-  </div>
-
+{body_section}
   <div class="disclaimer-box">
     <strong>DISCLAIMER:</strong> {CLINICAL_DISCLAIMER}
   </div>

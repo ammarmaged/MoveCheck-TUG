@@ -84,6 +84,8 @@ def print_cohort_table(summary_df: pd.DataFrame) -> None:
     """Prints a clean tabular ASCII summary of cohort metrics to stdout."""
     cols = [
         "video_name",
+        "tracking_status",
+        "invalid_frame_pct",
         "viewpoint_mode",
         "total_duration_sec",
         "t_sit_to_stand_sec",
@@ -100,6 +102,8 @@ def print_cohort_table(summary_df: pd.DataFrame) -> None:
     # Rename columns for compact terminal display
     rename_map = {
         "video_name": "Video",
+        "tracking_status": "Status",
+        "invalid_frame_pct": "Invalid%",
         "viewpoint_mode": "View",
         "total_duration_sec": "Total(s)",
         "t_sit_to_stand_sec": "STS(s)",
@@ -195,10 +199,14 @@ def main() -> None:
     # Print summary table
     print_cohort_table(summary_df)
 
-    successful_runs = sum(1 for r in cohort_results if "error" not in r)
+    successful_runs = sum(
+        1 for r in cohort_results if r.get("tracking_valid", True) and not r.get("error")
+    )
+    invalid_runs = sum(1 for r in cohort_results if not r.get("tracking_valid", True))
     print(
         f"Batch Run Finished in {total_batch_sec:.1f}s: "
-        f"{successful_runs}/{len(video_files)} trials completed successfully."
+        f"{successful_runs}/{len(video_files)} trials valid and completed"
+        + (f" ({invalid_runs} marked INVALID tracking)." if invalid_runs else ".")
     )
 
 

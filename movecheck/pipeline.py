@@ -37,6 +37,39 @@ class TrackingQualityError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class TrackingQualityReport:
+    """Summary of frame-level pose tracking quality checks for a video trial."""
+
+    valid: bool
+    total_frames: int
+    invalid_frames: int
+    invalid_rate: float
+    dropout_frames: int
+    oob_hip_frames: int
+    inverted_trunk_frames: int
+    peak_burst_invalid_frames: int
+    burst_window_frames: int
+    peak_burst_fraction: float
+    reason: str
+
+    def as_dict(self) -> Dict[str, Any]:
+        """Serializes tracking validity diagnostics for CSV/JSON/HTML exports."""
+        return {
+            "tracking_valid": self.valid,
+            "tracking_status": "VALID" if self.valid else "INVALID",
+            "invalid_frame_count": self.invalid_frames,
+            "invalid_frame_pct": round(self.invalid_rate * 100.0, 2),
+            "dropout_frame_count": self.dropout_frames,
+            "oob_hip_frame_count": self.oob_hip_frames,
+            "inverted_trunk_frame_count": self.inverted_trunk_frames,
+            "peak_burst_invalid_frames": self.peak_burst_invalid_frames,
+            "burst_window_frames": self.burst_window_frames,
+            "peak_burst_pct": round(self.peak_burst_fraction * 100.0, 2),
+            "tracking_quality_note": self.reason,
+        }
+
+
+@dataclass(frozen=True)
 class TUGTrialResult:
     """Complete output artifact container for a processed TUG video trial."""
 
@@ -44,32 +77,108 @@ class TUGTrialResult:
     fps: float
     total_frames: int
     video_duration_sec: float
-    calibration_profile: CalibrationProfile
-    segmentation: SegmentationResult
-    durations: DurationMetrics
-    kinematics: KinematicMetrics
+    calibration_profile: Optional[CalibrationProfile]
+    segmentation: Optional[SegmentationResult]
+    durations: Optional[DurationMetrics]
+    kinematics: Optional[KinematicMetrics]
     landmarks_seq: np.ndarray
     timestamps: np.ndarray
+    tracking_quality: Optional[TrackingQualityReport] = None
+
+    @property
+    def tracking_valid(self) -> bool:
+        """Returns True unless pose tracking failed the validity gate."""
+        return True if self.tracking_quality is None else self.tracking_quality.valid
 
     def as_dict(self) -> Dict[str, Any]:
         """Combines all trial parameters and metrics into a unified dictionary."""
-        vp = self.calibration_profile.viewpoint
+        quality_dict = (
+            self.tracking_quality.as_dict()
+            if self.tracking_quality is not None
+            else {
+                "tracking_valid": True,
+                "tracking_status": "VALID",
+                "invalid_frame_count": 0,
+                "invalid_frame_pct": 0.0,
+                "dropout_frame_count": 0,
+                "oob_hip_frame_count": 0,
+                "inverted_trunk_frame_count": 0,
+                "peak_burst_invalid_frames": 0,
+                "burst_window_frames": 0,
+                "peak_burst_pct": 0.0,
+                "tracking_quality_note": "",
+            }
+        )
+
+        vp = self.calibration_profile.viewpoint if self.calibration_profile else None
         data: Dict[str, Any] = {
             "video_name": self.video_path.name,
             "video_path": str(self.video_path),
             "fps": round(self.fps, 2),
             "total_frames": self.total_frames,
             "video_duration_sec": round(self.video_duration_sec, 2),
-            "viewpoint_mode": vp.mode.value,
-            "viewpoint_omega": round(vp.omega, 3),
-            "r_shoulder": round(vp.r_shoulder, 3),
-            "r_thigh": round(vp.r_thigh, 3),
-            "baseline_torso_length": round(self.calibration_profile.baseline_torso_length, 4),
-            "baseline_hip_y": round(self.calibration_profile.baseline_hip_y, 4),
-            "baseline_trunk_angle_deg": round(self.calibration_profile.baseline_trunk_angle, 2),
+            **quality_dict,
+            "viewpoint_mode": vp.mode.value if vp else "unknown",
+            "viewpoint_omega": round(vp.omega, 3) if vp else None,
+            "r_shoulder": round(vp.r_shoulder, 3) if vp else None,
+            "r_thigh": round(vp.r_thigh, 3) if vp else None,
+            "baseline_torso_length": (
+                round(self.calibration_profile.baseline_torso_length, 4)
+                if self.calibration_profile
+                else None
+            ),
+            "baseline_hip_y": (
+                round(self.calibration_profile.baseline_hip_y, 4)
+                if self.calibration_profile
+                else None
+            ),
+            "baseline_trunk_angle_deg": (
+                round(self.calibration_profile.baseline_trunk_angle, 2)
+                if self.calibration_profile
+                else None
+            ),
+        }
+
+        if not self.tracking_valid or self.segmentation is None or self.durations is None or self.kinematics is None:
+            reason = quality_dict["tracking_quality_note"] or "System not valid for this video."
+            data.update({
+                "aborted_or_assisted": True,
+                "abort_reason": reason,
+                "error": reason,
+                "total_duration_sec": None,
+                "t_sit_to_stand_sec": None,
+                "t_walk_out_sec": None,
+                "t_mid_turn_sec": None,
+                "t_walk_in_sec": None,
+                "t_stand_to_sit_sec": None,
+                "pct_sit_to_stand": None,
+                "pct_walk_out": None,
+                "pct_mid_turn": None,
+                "pct_walk_in": None,
+                "pct_stand_to_sit": None,
+                "t_start_sec": None,
+                "t_end_sec": None,
+                "start_frame": None,
+                "end_frame": None,
+                "walk_out_speed_mps": None,
+                "walk_in_speed_mps": None,
+                "speed_ratio": None,
+                "cadence_steps_per_min": None,
+                "total_ambulation_steps": None,
+                "sts_rocking_attempts": None,
+                "f_start": None,
+                "f_stand_end": None,
+                "f_turn_start": None,
+                "f_turn_end": None,
+                "f_sit_start": None,
+                "f_end": None,
+            })
+            return data
+
+        data.update({
             "aborted_or_assisted": self.segmentation.aborted_or_assisted,
             "abort_reason": self.segmentation.abort_reason or "",
-        }
+        })
         # Merge duration and kinematics
         data.update(self.durations.as_dict())
         data.update(self.kinematics.as_dict())
@@ -128,7 +237,7 @@ class TUGPipeline:
         self.blur_kernel_size = (5, 5)
         self.blur_sigma = 1.0
         self.max_invalid_frame_rate: float = 0.05
-        self.max_burst_invalid_fraction: float = 0.60
+        self.max_burst_invalid_fraction: float = 0.50
         self.max_valid_trunk_angle_deg: float = 95.0
 
         if self.config_path and self.config_path.is_file():
@@ -241,11 +350,25 @@ class TUGPipeline:
 
         return np.array(all_landmarks), np.array(timestamps), calibration_profile, nan_count
 
-    def _validate_pose_sequence(self, landmarks_seq: np.ndarray, fps: float) -> None:
-        """Rejects trials with severe pose dropouts, off-screen hips, or inverted torsos."""
+    def _assess_pose_sequence(
+        self, landmarks_seq: np.ndarray, fps: float
+    ) -> TrackingQualityReport:
+        """Evaluates frame-level pose dropouts, off-screen hips, and torso inversions."""
         total_frames = len(landmarks_seq)
         if total_frames == 0:
-            raise TrackingQualityError("Tracking invalid: video contains 0 pose frames.")
+            return TrackingQualityReport(
+                valid=False,
+                total_frames=0,
+                invalid_frames=0,
+                invalid_rate=1.0,
+                dropout_frames=0,
+                oob_hip_frames=0,
+                inverted_trunk_frames=0,
+                peak_burst_invalid_frames=0,
+                burst_window_frames=0,
+                peak_burst_fraction=1.0,
+                reason="System not valid for this video due to low tracking quality: video contains 0 pose frames.",
+            )
 
         dropout_count = 0
         oob_hip_count = 0
@@ -283,19 +406,45 @@ class TUGPipeline:
         )
         max_burst_fraction = max_window_invalid / window_size
 
-        if (
-            invalid_rate > self.max_invalid_frame_rate
-            or max_burst_fraction >= self.max_burst_invalid_fraction
-        ):
-            raise TrackingQualityError(
-                "System not valid for this video due to low tracking quality: "
-                f"{invalid_count}/{total_frames} invalid frames ({invalid_rate * 100:.1f}%, "
-                f"limit {self.max_invalid_frame_rate * 100:.1f}%; "
-                f"dropouts={dropout_count}, off_screen_hips={oob_hip_count}, "
-                f"inverted_trunk={inverted_trunk_count}), "
-                f"peak 1s burst={max_window_invalid}/{window_size} "
-                f"({max_burst_fraction * 100:.1f}%, limit {self.max_burst_invalid_fraction * 100:.1f}%)."
-            )
+        is_valid = (
+            invalid_rate <= self.max_invalid_frame_rate
+            and max_burst_fraction < self.max_burst_invalid_fraction
+        )
+        summary_details = (
+            f"{invalid_count}/{total_frames} invalid frames ({invalid_rate * 100:.1f}%, "
+            f"limit {self.max_invalid_frame_rate * 100:.1f}%; "
+            f"dropouts={dropout_count}, off_screen_hips={oob_hip_count}, "
+            f"inverted_trunk={inverted_trunk_count}), "
+            f"peak 1s burst={max_window_invalid}/{window_size} "
+            f"({max_burst_fraction * 100:.1f}%, limit {self.max_burst_invalid_fraction * 100:.1f}%)."
+        )
+        if is_valid:
+            reason = f"VALID: {summary_details}"
+        else:
+            reason = f"System not valid for this video due to low tracking quality: {summary_details}"
+
+        return TrackingQualityReport(
+            valid=is_valid,
+            total_frames=total_frames,
+            invalid_frames=invalid_count,
+            invalid_rate=invalid_rate,
+            dropout_frames=dropout_count,
+            oob_hip_frames=oob_hip_count,
+            inverted_trunk_frames=inverted_trunk_count,
+            peak_burst_invalid_frames=max_window_invalid,
+            burst_window_frames=window_size,
+            peak_burst_fraction=max_burst_fraction,
+            reason=reason,
+        )
+
+    def _validate_pose_sequence(
+        self, landmarks_seq: np.ndarray, fps: float
+    ) -> TrackingQualityReport:
+        """Rejects trials with severe pose dropouts, off-screen hips, or inverted torsos."""
+        report = self._assess_pose_sequence(landmarks_seq, fps=fps)
+        if not report.valid:
+            raise TrackingQualityError(report.reason)
+        return report
 
     def process_video(
         self,
@@ -307,6 +456,7 @@ class TUGPipeline:
         save_report: bool = False,
         output_dir: Optional[Union[str, Path]] = "data/outputs",
         verbose: bool = True,
+        raise_on_invalid_tracking: bool = False,
     ) -> TUGTrialResult:
         """
         Executes end-to-end TUG processing on an input video file.
@@ -385,11 +535,44 @@ class TUGPipeline:
                 f"need at least {self.resting_window_frames} valid resting frames for State 0 calibration."
             )
 
-        self._validate_pose_sequence(landmarks_arr, fps=reader.fps)
+        tracking_quality = self._assess_pose_sequence(landmarks_arr, fps=reader.fps)
+        if not tracking_quality.valid:
+            if raise_on_invalid_tracking:
+                raise TrackingQualityError(tracking_quality.reason)
+
+            result = TUGTrialResult(
+                video_path=video_file,
+                fps=reader.fps,
+                total_frames=reader.total_frames,
+                video_duration_sec=reader.duration_sec,
+                calibration_profile=calibration_profile,
+                segmentation=None,
+                durations=None,
+                kinematics=None,
+                landmarks_seq=landmarks_arr,
+                timestamps=timestamps_arr,
+                tracking_quality=tracking_quality,
+            )
+            if verbose:
+                print(f" [2/5] Tracking Validity Gate: INVALID — {tracking_quality.reason}")
+            self._write_outputs(
+                result=result,
+                output_dir=output_dir,
+                save_overlay=False,
+                save_csv=save_csv,
+                save_frame_data=False,
+                save_json=save_json,
+                save_report=save_report,
+                verbose=verbose,
+            )
+            if verbose:
+                print("\n" + result.summary() + "\n")
+            return result
 
         vp = calibration_profile.viewpoint
         if verbose:
             print(f" [2/5] Viewpoint Classified: {vp.mode.value.upper()} (Omega = {vp.omega:.2f})")
+            print(f"       Tracking Validity Gate: {tracking_quality.reason}")
 
         # 2. State-Machine Segmentation
         if verbose:
@@ -438,65 +621,92 @@ class TUGPipeline:
             kinematics=kinematics,
             landmarks_seq=landmarks_arr,
             timestamps=timestamps_arr,
+            tracking_quality=tracking_quality,
         )
 
         # 4. Optional Exports (each video has its own folder)
-        if output_dir and (save_overlay or save_csv or save_frame_data or save_json or save_report):
-            stem = video_file.stem
-            trial_out_dir = Path(output_dir) / stem
-            trial_out_dir.mkdir(parents=True, exist_ok=True)
-            metrics_dict = result.as_dict()
-
-            if save_overlay:
-                if verbose:
-                    print(" [5/5] Rendering Annotated Video Overlay...")
-                overlay_path = trial_out_dir / f"{stem}_annotated.mp4"
-                render_annotated_video(
-                    video_path=video_file,
-                    output_path=overlay_path,
-                    landmarks_seq=landmarks_arr,
-                    timestamps=timestamps_arr,
-                    seg_result=seg_result,
-                    viewpoint_name=vp.mode.value,
-                    omega=vp.omega,
-                    sts_attempts_override=kinematics.sts_rocking_attempts,
-                    rocking_timestamps_override=kinematics.sts_rocking_timestamps,
-                )
-                if verbose:
-                    print(f"       -> Saved overlay video: {overlay_path}")
-
-            if save_csv:
-                csv_path = trial_out_dir / f"{stem}_metrics.csv"
-                export_trial_csv(metrics_dict, csv_path)
-                if verbose:
-                    print(f"       -> Saved CSV metrics  : {csv_path}")
-
-            if save_csv or save_frame_data:
-                frame_csv_path = trial_out_dir / f"{stem}_frame_data.csv"
-                export_frame_data_csv(
-                    landmarks_seq=landmarks_arr,
-                    timestamps=timestamps_arr,
-                    segmentation=seg_result,
-                    profile=calibration_profile,
-                    fps=reader.fps,
-                    output_path=frame_csv_path,
-                )
-                if verbose:
-                    print(f"       -> Saved Frame CSV    : {frame_csv_path}")
-
-            if save_json:
-                json_path = trial_out_dir / f"{stem}_metrics.json"
-                export_trial_json(metrics_dict, json_path)
-                if verbose:
-                    print(f"       -> Saved JSON metrics : {json_path}")
-
-            if save_report:
-                html_path = trial_out_dir / f"{stem}_report.html"
-                export_clinical_summary_html(metrics_dict, html_path)
-                if verbose:
-                    print(f"       -> Saved HTML report  : {html_path}")
+        self._write_outputs(
+            result=result,
+            output_dir=output_dir,
+            save_overlay=save_overlay,
+            save_csv=save_csv,
+            save_frame_data=save_frame_data,
+            save_json=save_json,
+            save_report=save_report,
+            verbose=verbose,
+        )
 
         if verbose:
             print("\n" + result.summary() + "\n")
 
         return result
+
+    def _write_outputs(
+        self,
+        result: TUGTrialResult,
+        output_dir: Optional[Union[str, Path]],
+        save_overlay: bool,
+        save_csv: bool,
+        save_frame_data: bool,
+        save_json: bool,
+        save_report: bool,
+        verbose: bool,
+    ) -> None:
+        """Persists requested CSV/JSON/HTML/overlay artifacts into the video's output folder."""
+        if not output_dir or not (save_overlay or save_csv or save_frame_data or save_json or save_report):
+            return
+
+        stem = result.video_path.stem
+        trial_out_dir = Path(output_dir) / stem
+        trial_out_dir.mkdir(parents=True, exist_ok=True)
+        metrics_dict = result.as_dict()
+
+        if save_overlay and result.segmentation is not None and result.kinematics is not None and result.calibration_profile is not None:
+            if verbose:
+                print(" [5/5] Rendering Annotated Video Overlay...")
+            vp = result.calibration_profile.viewpoint
+            overlay_path = trial_out_dir / f"{stem}_annotated.mp4"
+            render_annotated_video(
+                video_path=result.video_path,
+                output_path=overlay_path,
+                landmarks_seq=result.landmarks_seq,
+                timestamps=result.timestamps,
+                seg_result=result.segmentation,
+                viewpoint_name=vp.mode.value,
+                omega=vp.omega,
+                sts_attempts_override=result.kinematics.sts_rocking_attempts,
+                rocking_timestamps_override=result.kinematics.sts_rocking_timestamps,
+            )
+            if verbose:
+                print(f"       -> Saved overlay video: {overlay_path}")
+
+        if save_csv:
+            csv_path = trial_out_dir / f"{stem}_metrics.csv"
+            export_trial_csv(metrics_dict, csv_path)
+            if verbose:
+                print(f"       -> Saved CSV metrics  : {csv_path}")
+
+        if (save_csv or save_frame_data) and result.segmentation is not None and result.calibration_profile is not None:
+            frame_csv_path = trial_out_dir / f"{stem}_frame_data.csv"
+            export_frame_data_csv(
+                landmarks_seq=result.landmarks_seq,
+                timestamps=result.timestamps,
+                segmentation=result.segmentation,
+                profile=result.calibration_profile,
+                fps=result.fps,
+                output_path=frame_csv_path,
+            )
+            if verbose:
+                print(f"       -> Saved Frame CSV    : {frame_csv_path}")
+
+        if save_json:
+            json_path = trial_out_dir / f"{stem}_metrics.json"
+            export_trial_json(metrics_dict, json_path)
+            if verbose:
+                print(f"       -> Saved JSON metrics : {json_path}")
+
+        if save_report:
+            html_path = trial_out_dir / f"{stem}_report.html"
+            export_clinical_summary_html(metrics_dict, html_path)
+            if verbose:
+                print(f"       -> Saved HTML report  : {html_path}")

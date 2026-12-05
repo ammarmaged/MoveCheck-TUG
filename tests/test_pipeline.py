@@ -118,7 +118,7 @@ def test_pipeline_config_loading():
     assert pipeline.min_tracking_confidence == 0.50
     assert pipeline.fallback_dropout_threshold == 0.03
     assert pipeline.max_invalid_frame_rate == 0.05
-    assert pipeline.max_burst_invalid_fraction == 0.60
+    assert pipeline.max_burst_invalid_fraction == 0.50
     assert pipeline.max_valid_trunk_angle_deg == 95.0
     assert pipeline.enhance_pose_contrast == "auto"
     assert pipeline.auto_fallback_vis_threshold == 0.50
@@ -295,8 +295,86 @@ def test_tracking_validity_gate_rejects_dense_burst():
     pipeline = TUGPipeline(config_path="configs/default_config.yaml")
     lms = _make_upright_landmarks(600)
 
-    # Only 19/600 = 3.2% total invalid frames, but 19/30 = 63.3% within one 1s window
-    lms[200:219] = np.nan
+    # Only 16/600 = 2.7% total invalid frames (< 5%), but 16/30 = 53.3% (>= 50%) within one 1s window
+    lms[200:216] = np.nan
 
-    with pytest.raises(TrackingQualityError, match="peak 1s burst=19/30"):
+    with pytest.raises(TrackingQualityError, match="peak 1s burst=16/30"):
         pipeline._validate_pose_sequence(lms, fps=30.0)
+
+
+def test_process_video_writes_tracking_result_for_valid_and_invalid_videos(
+    tmp_path, sample_trial_result, monkeypatch
+):
+    """Both valid and invalid videos save tracking status to CSV, JSON, and HTML outputs."""
+    import json
+    import pandas as pd
+    import movecheck.pipeline as pipeline_mod
+
+    class DummyReader:
+        fps = 30.0
+        total_frames = 300
+        duration_sec = 10.0
+
+        def __init__(self, _path):
+            pass
+
+        def close(self):
+            pass
+
+    class DummySegmenter:
+        def __init__(self, **_kwargs):
+            pass
+
+        def segment(self, _lms, _ts):
+            return sample_trial_result.segmentation
+
+    monkeypatch.setattr(pipeline_mod, "VideoReader", DummyReader)
+    monkeypatch.setattr(pipeline_mod, "CorridorSegmenter", DummySegmenter)
+    monkeypatch.setattr(pipeline_mod, "LateralSegmenter", DummySegmenter)
+    monkeypatch.setattr(pipeline_mod, "compute_duration_metrics", lambda _seg: sample_trial_result.durations)
+    monkeypatch.setattr(pipeline_mod, "compute_kinematics", lambda **_kw: sample_trial_result.kinematics)
+
+    pipeline = TUGPipeline(config_path="configs/default_config.yaml")
+    ts = np.linspace(0.0, 10.0, 300)
+    profile = sample_trial_result.calibration_profile
+    out_dir = tmp_path / "outputs"
+
+    # 1) Valid trial saves VALID status alongside clinical metrics
+    valid_vid = tmp_path / "valid_trial.mp4"
+    valid_vid.touch()
+    lms_ok = _make_upright_landmarks(300)
+    monkeypatch.setattr(pipeline, "_extract_pose_sequence", lambda _r, running_mode: (lms_ok, ts, profile, 0))
+    res_ok = pipeline.process_video(
+        valid_vid, save_csv=True, save_json=True, save_report=True, output_dir=out_dir, verbose=False
+    )
+    assert res_ok.tracking_valid is True
+    assert "Tracking Quality : VALID" in res_ok.summary()
+    ok_json = json.loads((out_dir / "valid_trial" / "valid_trial_metrics.json").read_text(encoding="utf-8"))
+    assert ok_json["tracking_valid"] is True
+    assert ok_json["tracking_status"] == "VALID"
+    assert "Tracking:" in (out_dir / "valid_trial" / "valid_trial_report.html").read_text(encoding="utf-8")
+
+    # 2) Invalid trial saves INVALID status and withholds clinical metrics
+    bad_vid = tmp_path / "bad_trial.mp4"
+    bad_vid.touch()
+    lms_bad = _make_upright_landmarks(300)
+    lms_bad[100:122] = np.nan
+    monkeypatch.setattr(pipeline, "_extract_pose_sequence", lambda _r, running_mode: (lms_bad, ts, profile, 22))
+    res_bad = pipeline.process_video(
+        bad_vid, save_csv=True, save_json=True, save_report=True, output_dir=out_dir, verbose=False
+    )
+    assert res_bad.tracking_valid is False
+    assert "SYSTEM NOT VALID FOR THIS VIDEO" in res_bad.summary()
+
+    bad_json = json.loads((out_dir / "bad_trial" / "bad_trial_metrics.json").read_text(encoding="utf-8"))
+    assert bad_json["tracking_valid"] is False
+    assert bad_json["tracking_status"] == "INVALID"
+    assert bad_json["total_duration_sec"] is None
+    assert "System not valid" in bad_json["error"]
+
+    bad_csv = pd.read_csv(out_dir / "bad_trial" / "bad_trial_metrics.csv")
+    assert bad_csv.loc[0, "tracking_status"] == "INVALID"
+    assert pd.isna(bad_csv.loc[0, "total_duration_sec"])
+
+    bad_html = (out_dir / "bad_trial" / "bad_trial_report.html").read_text(encoding="utf-8")
+    assert "SYSTEM NOT VALID FOR THIS VIDEO" in bad_html
