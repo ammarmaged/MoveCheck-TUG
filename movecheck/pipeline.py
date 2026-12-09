@@ -558,7 +558,7 @@ class TUGPipeline:
             self._write_outputs(
                 result=result,
                 output_dir=output_dir,
-                save_overlay=False,
+                save_overlay=save_overlay,
                 save_csv=save_csv,
                 save_frame_data=False,
                 save_json=save_json,
@@ -661,10 +661,10 @@ class TUGPipeline:
         trial_out_dir.mkdir(parents=True, exist_ok=True)
         metrics_dict = result.as_dict()
 
-        if save_overlay and result.segmentation is not None and result.kinematics is not None and result.calibration_profile is not None:
+        if save_overlay:
             if verbose:
                 print(" [5/5] Rendering Annotated Video Overlay...")
-            vp = result.calibration_profile.viewpoint
+            vp = result.calibration_profile.viewpoint if result.calibration_profile else None
             overlay_path = trial_out_dir / f"{stem}_annotated.mp4"
             render_annotated_video(
                 video_path=result.video_path,
@@ -672,10 +672,11 @@ class TUGPipeline:
                 landmarks_seq=result.landmarks_seq,
                 timestamps=result.timestamps,
                 seg_result=result.segmentation,
-                viewpoint_name=vp.mode.value,
-                omega=vp.omega,
-                sts_attempts_override=result.kinematics.sts_rocking_attempts,
-                rocking_timestamps_override=result.kinematics.sts_rocking_timestamps,
+                viewpoint_name=vp.mode.value if vp else "unknown",
+                omega=vp.omega if vp else 0.0,
+                sts_attempts_override=result.kinematics.sts_rocking_attempts if result.kinematics else None,
+                rocking_timestamps_override=result.kinematics.sts_rocking_timestamps if result.kinematics else None,
+                tracking_valid=result.tracking_valid,
             )
             if verbose:
                 print(f"       -> Saved overlay video: {overlay_path}")

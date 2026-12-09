@@ -378,3 +378,68 @@ def test_process_video_writes_tracking_result_for_valid_and_invalid_videos(
 
     bad_html = (out_dir / "bad_trial" / "bad_trial_report.html").read_text(encoding="utf-8")
     assert "SYSTEM NOT VALID FOR THIS VIDEO" in bad_html
+
+
+def test_invalid_video_renders_overlay_with_invalid_hud(
+    tmp_path, sample_trial_result, monkeypatch
+):
+    """Invalid videos still invoke render_annotated_video with tracking_valid=False when save_overlay=True."""
+    import movecheck.pipeline as pipeline_mod
+    from movecheck.visualization.overlay import annotate_frame
+
+    class DummyReader:
+        fps = 30.0
+        total_frames = 300
+        duration_sec = 10.0
+
+        def __init__(self, _path):
+            pass
+
+        def close(self):
+            pass
+
+    called = {}
+
+    def mock_render(**kwargs):
+        called.update(kwargs)
+        Path(kwargs["output_path"]).parent.mkdir(parents=True, exist_ok=True)
+        Path(kwargs["output_path"]).touch()
+        return Path(kwargs["output_path"])
+
+    monkeypatch.setattr(pipeline_mod, "VideoReader", DummyReader)
+    monkeypatch.setattr(pipeline_mod, "render_annotated_video", mock_render)
+
+    pipeline = TUGPipeline(config_path="configs/default_config.yaml")
+    ts = np.linspace(0.0, 10.0, 300)
+    lms_bad = _make_upright_landmarks(300)
+    lms_bad[100:122] = np.nan
+    bad_vid = tmp_path / "invalid_overlay.mp4"
+    bad_vid.touch()
+
+    monkeypatch.setattr(
+        pipeline,
+        "_extract_pose_sequence",
+        lambda _r, running_mode: (lms_bad, ts, sample_trial_result.calibration_profile, 22),
+    )
+
+    out_dir = tmp_path / "outputs"
+    res = pipeline.process_video(bad_vid, save_overlay=True, output_dir=out_dir, verbose=False)
+    assert res.tracking_valid is False
+    assert called["tracking_valid"] is False
+    assert called["seg_result"] is None
+    assert (out_dir / "invalid_overlay" / "invalid_overlay_annotated.mp4").is_file()
+
+    # Smoke-check annotate_frame directly on a blank BGR frame with invalid HUD
+    blank = np.zeros((480, 640, 3), dtype=np.uint8)
+    rendered = annotate_frame(
+        frame=blank,
+        frame_idx=10,
+        t_sec=0.33,
+        landmarks=lms_bad[0],
+        seg_result=None,
+        viewpoint_name="corridor",
+        omega=12.0,
+        tracking_valid=False,
+    )
+    assert rendered.shape == blank.shape
+    assert rendered.sum() > 0

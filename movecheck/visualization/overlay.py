@@ -229,6 +229,48 @@ def draw_hud(
         )
 
 
+def draw_invalid_hud(
+    frame: np.ndarray,
+    frame_idx: int,
+    t_sec: float,
+    viewpoint_name: str,
+    omega: float,
+) -> None:
+    """Draws a clear red invalidity HUD banner when tracking quality fails."""
+    h, w, _ = frame.shape
+    banner_h = 95
+    overlay = frame.copy()
+    cv2.rectangle(overlay, (0, 0), (w, banner_h), (20, 20, 35), -1)
+    cv2.addWeighted(overlay, 0.80, frame, 0.20, 0, frame)
+
+    font = cv2.FONT_HERSHEY_DUPLEX
+    scale = 0.52 if w <= 720 else 0.62
+    badge_label = "SYSTEM NOT VALID"
+    b_text_w = cv2.getTextSize(badge_label, font, scale, 1)[0][0]
+    badge_w = b_text_w + 20
+    cv2.rectangle(frame, (15, 12), (15 + badge_w, 46), (40, 40, 220), -1)
+    cv2.putText(frame, badge_label, (25, 36), font, scale, (255, 255, 255), 1, cv2.LINE_AA)
+
+    status_text = "TRACKING: INVALID"
+    s_scale = 0.62 if w <= 720 else 0.78
+    s_size = cv2.getTextSize(status_text, font, s_scale, 2)[0]
+    status_x = max(15 + badge_w + 10, w - s_size[0] - 15)
+    cv2.putText(frame, status_text, (status_x, 37), font, s_scale, (80, 80, 255), 2, cv2.LINE_AA)
+
+    clock_text = f"Clock: {t_sec:5.2f} s"
+    c_size = cv2.getTextSize(clock_text, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)[0]
+    cv2.putText(
+        frame, clock_text, (w - c_size[0] - 15, 75),
+        cv2.FONT_HERSHEY_SIMPLEX, 0.48, (180, 180, 180), 1, cv2.LINE_AA,
+    )
+
+    meta_text = f"View: {viewpoint_name.upper()} ({omega:.1f})  |  Frame: {frame_idx}"
+    cv2.putText(
+        frame, meta_text, (15, 75),
+        cv2.FONT_HERSHEY_SIMPLEX, 0.46, (200, 200, 200), 1, cv2.LINE_AA,
+    )
+
+
 def determine_phase_for_frame(frame_idx: int, seg_result: SegmentationResult) -> TUGPhase:
     """Identifies which TUG subtask interval contains the given frame index."""
     if frame_idx < seg_result.start_frame:
@@ -255,14 +297,26 @@ def annotate_frame(
     frame_idx: int,
     t_sec: float,
     landmarks: np.ndarray,
-    seg_result: SegmentationResult,
+    seg_result: Optional[SegmentationResult],
     viewpoint_name: str,
     omega: float,
     sts_attempts_override: Optional[int] = None,
     rocking_timestamps_override: Optional[Sequence[float]] = None,
+    tracking_valid: bool = True,
 ) -> np.ndarray:
-    """Applies both skeleton wireframe and HUD timer to a single frame."""
+    """Applies both skeleton wireframe and HUD timer (or invalidity banner) to a single frame."""
     out = frame.copy()
+    if not tracking_valid or seg_result is None:
+        draw_skeleton(out, landmarks, bone_color=(80, 120, 255), joint_color=(0, 60, 255))
+        draw_invalid_hud(
+            frame=out,
+            frame_idx=frame_idx,
+            t_sec=t_sec,
+            viewpoint_name=viewpoint_name,
+            omega=omega,
+        )
+        return out
+
     current_phase = determine_phase_for_frame(frame_idx, seg_result)
 
     # Calculate active clinical stopwatch time
@@ -312,11 +366,12 @@ def render_annotated_video(
     output_path: Union[str, Path],
     landmarks_seq: np.ndarray,
     timestamps: np.ndarray,
-    seg_result: SegmentationResult,
+    seg_result: Optional[SegmentationResult],
     viewpoint_name: str,
     omega: float,
     sts_attempts_override: Optional[int] = None,
     rocking_timestamps_override: Optional[Sequence[float]] = None,
+    tracking_valid: bool = True,
 ) -> Path:
     """
     Renders an annotated MP4 video file with skeleton overlay and clinical timer HUD.
@@ -326,11 +381,12 @@ def render_annotated_video(
         output_path: Destination path for exported .mp4.
         landmarks_seq: Array of shape (N, 33, 4).
         timestamps: Array of shape (N,).
-        seg_result: Completed SegmentationResult.
+        seg_result: Completed SegmentationResult, or None when tracking is invalid.
         viewpoint_name: Viewpoint mode name (e.g. "Lateral" or "Corridor").
         omega: Perspective ratio value.
         sts_attempts_override: Optional rocking count override (e.g. from KinematicMetrics).
         rocking_timestamps_override: Optional rocking event timestamps aligned with count.
+        tracking_valid: Whether tracking passed the quality validity gate.
 
     Returns:
         Path to generated video file.
@@ -364,6 +420,7 @@ def render_annotated_video(
                 omega=omega,
                 sts_attempts_override=sts_attempts_override,
                 rocking_timestamps_override=rocking_timestamps_override,
+                tracking_valid=tracking_valid,
             )
             writer.write(annotated)
     finally:
