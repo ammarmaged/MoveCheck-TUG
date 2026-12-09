@@ -112,6 +112,9 @@ def test_pipeline_config_loading():
     pipeline = TUGPipeline(config_path="configs/default_config.yaml")
     assert pipeline.resting_window_frames == 30
     assert pipeline.omega_threshold == 1.0
+    assert pipeline.oblique_omega_min == 0.5
+    assert pipeline.oblique_omega_max == 2.0
+    assert pipeline.lateral_x_span_threshold == 0.50
     assert pipeline.start_debounce_frames == 6
     assert pipeline.pose_running_mode == "auto"
     assert pipeline.min_detection_confidence == 0.50

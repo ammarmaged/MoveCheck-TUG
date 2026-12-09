@@ -1,96 +1,20 @@
-================================================================================
-MOVECHECK-TUG: SUMMARY OF TECHNICAL CHANGES & ADDITIONS
-================================================================================
 
-1. REMOVAL OF STANDALONE MID-TURN STEP COUNT & LEGACY STEP CONFIDENCE TIERS
+
+
+SCALE-NORMALIZED & MIRROR-SWAP-RESILIENT CORRIDOR TURN/SIT GATING
 --------------------------------------------------------------------------------
-• Removed standalone turning step counting (turn_step_count / N_turn) and its
-  separate 3-tier step confidence scaffolding (StepConfidenceTier and
-  TrackingOcclusionError) from the metrics pipeline, output reports, and
-  annotation schema.
-• Rationale: In single-camera RGB recordings, lower-limb self-occlusion during
-  the 180° pivot introduces noise into isolated turning step counts, whereas
-  overall spatiotemporal gait cadence (CAD, steps/min) already captures active
-  stepping rhythm across Walk-Out, Mid-Turn, and Walk-Back.
-
-
-2. UNIFIED PROTOCOL-CALIBRATED WALKING SPEED (CORRIDOR & LATERAL VIEWS)
---------------------------------------------------------------------------------
-• Unified walking speed computation across both Frontal Corridor and 90° Lateral
-  viewpoints using the standardized 3.0 m TUG walkway distance
-  (standard_track_length_m = 3.0):
-
-      V_out = L_track / T_walk_out        (clipped to [0.0, 3.5] m/s)
-      V_in  = L_track / T_walk_in         (clipped to [0.0, 3.5] m/s)
-      Speed Ratio = V_in / V_out          (if V_out > 0.05 m/s, else 1.0)
-
-• If the standardized track length is explicitly unset (None or <= 0) in a
-  lateral recording, the module falls back to torso-scaled 2D horizontal hip
-  displacement.
-• Rationale: Eliminates anthropometric torso-to-height (0.50 m) projection bias
-  in lateral recordings and aligns both viewpoints with standard clinical gait
-  speed measurement over a fixed 3-meter walkway.
-
-
-3. PERSPECTIVE-NORMALIZED STEP DETECTION & STRIDE FILTERING FOR GAIT CADENCE
---------------------------------------------------------------------------------
-• Added per-frame smoothed torso scale normalization (_smoothed_torso_scale) for
-  straight walking bouts (Walk-Out and Walk-Back) instead of relying on a single
-  trial-median torso length clamped at >= 0.12 normalized units:
-    - Computes instantaneous 2D torso height (mid-shoulder to mid-hip) at every
-      frame, smooths it with an edge-padded moving average window (up to 11
-      frames), and floors it at 0.04.
-    - Divides left/right smoothed foot speeds frame-by-frame by the smoothed
-      torso height with relative peak prominence factor = 0.012, preventing
-      perspective shrinkage near the 3-meter turnaround marker from suppressing
-      real steps.
-• Separated intra-limb stride spacing from inter-limb fusion:
-    - Increased intra-limb minimum peak distance (min_step_dist_sec) from 0.35 s
-      to 0.65 s during Walk-Out and Walk-Back to match a single leg's gait cycle
-      and stop loose clothing flutter or mid-swing wobble from double-counting
-      one step (retaining 0.35 s during Mid-Turn for short pivot adjustments).
-    - Kept inter-limb fusion at refractory_sec = 0.25 s across Left and Right
-      limbs so alternating Left–Right steps remain captured without delay.
-• Retained closed kinematic chain proximal fallback (distal Heel + Toe -> Ankle
-  -> Knee) with 1D linear NaN interpolation and 5-frame velocity smoothing.
-
-
-4. AUTOMATED POSE TRACKING VALIDITY GATE & PER-VIDEO VALIDITY REPORTING
---------------------------------------------------------------------------------
-• Added an automated Pose Tracking Quality Gate (_assess_pose_sequence) that
-  runs after adaptive IMAGE -> VIDEO pose extraction fallback and resting
-  calibration, inspecting every raw pose frame for three failure modes:
-    1. Keypoint Dropout: All landmarks are NaN, or shoulder/hip landmarks (11,
-       12, 23, 24) contain NaN values (undefined trunk angle).
-    2. Off-Screen Hip Coordinates: Normalized mid-hip vertical coordinate exits
-       valid frame bounds (mid_hip_y < 0.0 or mid_hip_y > 1.02).
-    3. Anatomically Implausible Trunk Inversion: Trunk inclination relative to
-       vertical exceeds max_valid_trunk_angle_deg = 95.0° (upside-down
-       shoulder/hip flips).
-• Dual Global & 1-Second Burst Acceptance Rule (configs/default_config.yaml):
-    - Global Invalid Rate Limit : invalid_rate <= 0.05  (<= 5.0% of total frames)
-    - Local 1s Burst Limit      : peak 1-second sliding window invalid fraction
-                                  < 0.50 (< 50.0% in round(FPS) consecutive
-                                  frames, aligned with half-second interpolation
-                                  and completion-debounce recovery)
-  A recording passes as VALID only if both conditions hold. Evaluating both
-  physical plausibility and burst concentration catches silent tracking
-  collapses (such as frequent inverted torsos) even when raw NaN dropout count
-  alone is low.
-• Embedded Validity Output in Every Video:
-    - Every processed trial produces a TrackingQualityReport persisted across
-      all outputs (_metrics.csv, _metrics.json, _report.html, CLI summary card,
-      and cohort_summary.csv) with explicit fields: tracking_valid,
-      tracking_status (VALID / INVALID), invalid_frame_count, invalid_frame_pct,
-      dropout_frame_count, oob_hip_frame_count, inverted_trunk_frame_count,
-      peak_burst_invalid_frames, burst_window_frames, peak_burst_pct, and
-      tracking_quality_note.
-    - Valid Videos: Display a green VALID badge and telemetry alongside the
-      clinical mobility metrics.
-    - Invalid Videos: Display a red "SYSTEM NOT VALID FOR THIS VIDEO" warning
-      banner with the diagnostic failure breakdown, skip segmentation/kinematic
-      estimation, and withhold unreliable clinical metrics (null / N/A) so
-      corrupted runs are never reported as valid clinical measurements (with
-      optional raise_on_invalid_tracking=True -> TrackingQualityError for strict
-      programmatic workflows).
+• Enhanced CorridorSegmenter to prevent back-view Left/Right shoulder swapping
+  (e.g., when a hood hides facial orientation during Walk-Back) from delaying
+  turn exit or falsely triggering Stand-to-Sit mid-walkway:
+    1. Turn-End Mirror-Swap Fallback (MID_TURN -> WALK_BACK): Kept the primary
+       opposite-sign shoulder-plane check, and added a depth-invariant fallback
+       when no opposite-sign crossing reaches threshold: exits MID_TURN once
+       normalized shoulder breadth opens (|delta_x| >= 0.70 * h_torso(t)) while
+       away-camera scale contraction is active (away_rate >= 0.15 s^-1).
+    2. Deceleration-Gated & Normalized Turn-to-Sit (WALK_BACK -> TURN_AND_SIT):
+       Replaced the unnormalized 0.02 shoulder-flip check with an
+       anthropometrically scaled threshold (|delta_x| >= 0.45 * h_torso(t))
+       gated by chair-arrival deceleration (away_rate <= 0.12 s^-1 or close
+       chair proximity <= 18% of torso-scale excursion), ensuring transient
+       mid-room back-view swaps cannot collapse WALK_BACK.
 ================================================================================

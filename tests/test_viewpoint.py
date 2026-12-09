@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from movecheck.calibration.viewpoint_classifier import (
+    ViewpointClassificationResult,
     ViewpointClassifier,
     ViewpointMode,
 )
@@ -69,3 +70,46 @@ def test_boundary_threshold():
 
     assert result.mode == ViewpointMode.CORRIDOR
     assert result.omega == pytest.approx(1.0, abs=1e-3)
+
+
+def test_oblique_disambiguation_routes_wide_sweep_to_lateral():
+    classifier = ViewpointClassifier(omega_threshold=1.0)
+    seq = np.zeros((100, 33, 4), dtype=np.float32)
+    x_traj = np.linspace(0.15, 0.90, 100)
+    seq[:, LandmarkIndex.LEFT_HIP, 0] = x_traj - 0.02
+    seq[:, LandmarkIndex.RIGHT_HIP, 0] = x_traj + 0.02
+
+    oblique_corridor = ViewpointClassificationResult(
+        mode=ViewpointMode.CORRIDOR, omega=1.17, r_shoulder=1.26, r_thigh=1.08
+    )
+    resolved = classifier.disambiguate_with_trajectory(oblique_corridor, seq)
+    assert resolved.mode == ViewpointMode.LATERAL
+    assert resolved.omega == pytest.approx(1.17)
+
+
+def test_oblique_disambiguation_keeps_narrow_sweep_corridor():
+    classifier = ViewpointClassifier(omega_threshold=1.0)
+    seq = np.zeros((100, 33, 4), dtype=np.float32)
+    x_traj = np.linspace(0.45, 0.55, 100)
+    seq[:, LandmarkIndex.LEFT_HIP, 0] = x_traj - 0.02
+    seq[:, LandmarkIndex.RIGHT_HIP, 0] = x_traj + 0.02
+
+    oblique_corridor = ViewpointClassificationResult(
+        mode=ViewpointMode.CORRIDOR, omega=1.17, r_shoulder=1.26, r_thigh=1.08
+    )
+    resolved = classifier.disambiguate_with_trajectory(oblique_corridor, seq)
+    assert resolved.mode == ViewpointMode.CORRIDOR
+
+
+def test_disambiguation_ignores_clear_non_oblique_views():
+    classifier = ViewpointClassifier(omega_threshold=1.0)
+    seq = np.zeros((100, 33, 4), dtype=np.float32)
+    x_traj = np.linspace(0.10, 0.90, 100)
+    seq[:, LandmarkIndex.LEFT_HIP, 0] = x_traj
+    seq[:, LandmarkIndex.RIGHT_HIP, 0] = x_traj
+
+    clear_corridor = ViewpointClassificationResult(
+        mode=ViewpointMode.CORRIDOR, omega=2.90, r_shoulder=1.25, r_thigh=0.43
+    )
+    resolved = classifier.disambiguate_with_trajectory(clear_corridor, seq)
+    assert resolved.mode == ViewpointMode.CORRIDOR

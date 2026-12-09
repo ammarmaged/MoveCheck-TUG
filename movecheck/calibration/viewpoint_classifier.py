@@ -102,3 +102,45 @@ class ViewpointClassifier:
 
         median_landmarks = np.nanmedian(landmark_sequence, axis=0)
         return self.classify_frame(median_landmarks)
+
+    def disambiguate_with_trajectory(
+        self,
+        initial_result: ViewpointClassificationResult,
+        landmark_sequence: np.ndarray,
+        oblique_min_omega: float = 0.5,
+        oblique_max_omega: float = 2.0,
+        lateral_x_span_threshold: float = 0.50,
+    ) -> ViewpointClassificationResult:
+        """
+        Resolves oblique camera angles (Omega in [oblique_min_omega, oblique_max_omega])
+        using full-trial horizontal hip excursion across the normalized image frame.
+        """
+        if not (oblique_min_omega <= initial_result.omega <= oblique_max_omega):
+            return initial_result
+        if landmark_sequence.ndim != 3 or len(landmark_sequence) == 0:
+            return initial_result
+
+        mid_hip_x = (
+            landmark_sequence[:, LandmarkIndex.LEFT_HIP, 0]
+            + landmark_sequence[:, LandmarkIndex.RIGHT_HIP, 0]
+        ) * 0.5
+        valid = np.isfinite(mid_hip_x) & (mid_hip_x >= 0.0) & (mid_hip_x <= 1.0)
+        valid_x = mid_hip_x[valid]
+        if len(valid_x) < 2:
+            return initial_result
+
+        hip_x_span = float(np.percentile(valid_x, 99) - np.percentile(valid_x, 1))
+        resolved_mode = (
+            ViewpointMode.LATERAL
+            if hip_x_span >= lateral_x_span_threshold
+            else ViewpointMode.CORRIDOR
+        )
+        if resolved_mode == initial_result.mode:
+            return initial_result
+
+        return ViewpointClassificationResult(
+            mode=resolved_mode,
+            omega=initial_result.omega,
+            r_shoulder=initial_result.r_shoulder,
+            r_thigh=initial_result.r_thigh,
+        )

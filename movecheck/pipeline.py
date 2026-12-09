@@ -6,7 +6,7 @@ resting calibration, viewpoint classification, kinematic segmentation,
 and clinical metrics extraction.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 import numpy as np
@@ -218,6 +218,9 @@ class TUGPipeline:
         # Default parameters
         self.resting_window_frames = 30
         self.omega_threshold = 1.0
+        self.oblique_omega_min: float = 0.5
+        self.oblique_omega_max: float = 2.0
+        self.lateral_x_span_threshold: float = 0.50
         self.filter_cutoff_hz = 1.2
         self.start_k_mad = 3.0
         self.start_debounce_frames = 6
@@ -251,6 +254,11 @@ class TUGPipeline:
         calib = cfg.get("calibration") or {}
         self.resting_window_frames = calib.get("resting_window_frames", self.resting_window_frames)
         self.omega_threshold = calib.get("omega_threshold", self.omega_threshold)
+        self.oblique_omega_min = float(calib.get("oblique_omega_min", self.oblique_omega_min))
+        self.oblique_omega_max = float(calib.get("oblique_omega_max", self.oblique_omega_max))
+        self.lateral_x_span_threshold = float(
+            calib.get("lateral_x_span_threshold", self.lateral_x_span_threshold)
+        )
 
         filt = cfg.get("filter") or {}
         self.filter_cutoff_hz = filt.get("lowpass_cutoff_hz", self.filter_cutoff_hz)
@@ -569,9 +577,26 @@ class TUGPipeline:
                 print("\n" + result.summary() + "\n")
             return result
 
+        initial_vp = calibration_profile.viewpoint
+        resolved_vp = ViewpointClassifier(omega_threshold=self.omega_threshold).disambiguate_with_trajectory(
+            initial_result=initial_vp,
+            landmark_sequence=landmarks_arr,
+            oblique_min_omega=self.oblique_omega_min,
+            oblique_max_omega=self.oblique_omega_max,
+            lateral_x_span_threshold=self.lateral_x_span_threshold,
+        )
+        if resolved_vp.mode != initial_vp.mode:
+            calibration_profile = replace(calibration_profile, viewpoint=resolved_vp)
+            if verbose:
+                print(
+                    f" [2/5] Viewpoint Disambiguated (Oblique Omega = {resolved_vp.omega:.2f}): "
+                    f"{initial_vp.mode.value.upper()} -> {resolved_vp.mode.value.upper()}"
+                )
+        elif verbose:
+            print(f" [2/5] Viewpoint Classified: {resolved_vp.mode.value.upper()} (Omega = {resolved_vp.omega:.2f})")
+
         vp = calibration_profile.viewpoint
         if verbose:
-            print(f" [2/5] Viewpoint Classified: {vp.mode.value.upper()} (Omega = {vp.omega:.2f})")
             print(f"       Tracking Validity Gate: {tracking_quality.reason}")
 
         # 2. State-Machine Segmentation

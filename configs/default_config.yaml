@@ -9,6 +9,9 @@ video:
 calibration:
   resting_window_frames: 30 # State 0 seated buffer (1.0 s at 30 FPS)
   omega_threshold: 1.0       # Perspective Ratio boundary (<1.0: Lateral, >=1.0: Corridor)
+  oblique_omega_min: 0.5     # Lower bound of oblique-angle ambiguity zone around Omega=1.0
+  oblique_omega_max: 2.0     # Upper bound of oblique-angle ambiguity zone around Omega=1.0
+  lateral_x_span_threshold: 0.50  # Horizontal hip sweep fraction classifying oblique views as Lateral
 
 filter:
   order: 4

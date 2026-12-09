@@ -395,3 +395,79 @@ def test_corridor_segmenter_state5_ignores_mid_descent_slowdown(mock_corridor_pr
     result = segmenter.segment(landmarks, timestamps)
 
     assert result.end_frame >= 242, f"Triggered prematurely at frame {result.end_frame} before seated contact"
+
+
+def test_corridor_segmenter_handles_backview_shoulder_swap(mock_corridor_profile):
+    """Verify back-view L/R shoulder swap during walk-back does not trigger early Turn-and-Sit."""
+    fps = 30.0
+    n_frames = 360
+    timestamps = np.arange(n_frames) / fps
+    landmarks = np.zeros((n_frames, 33, 4), dtype=np.float32)
+
+    profile = CalibrationProfile(
+        baseline_torso_length=0.055,
+        baseline_hip_y=0.57,
+        hip_y_mad=0.002,
+        baseline_trunk_angle=5.0,
+        trunk_angle_mad=0.5,
+        hip_start_threshold=0.55,
+        trunk_start_threshold=9.0,
+        viewpoint=mock_corridor_profile.viewpoint,
+    )
+
+    # Seated baseline (0..29)
+    landmarks[:, LandmarkIndex.LEFT_SHOULDER] = [0.54, 0.515, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_SHOULDER] = [0.46, 0.515, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.LEFT_HIP] = [0.52, 0.57, 0.0, 1.0]
+    landmarks[:, LandmarkIndex.RIGHT_HIP] = [0.48, 0.57, 0.0, 1.0]
+
+    # Stand up (30..50)
+    for f in range(30, 50):
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER, 0] += 0.12
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER, 0] += 0.12
+    for f in range(50, 290):
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.54
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.54
+
+    # Walk-Out approaching camera (50..160): torso grows 0.055 -> 0.19
+    for f in range(50, 160):
+        scale = 0.055 + 0.135 * ((f - 50) / 110.0)
+        w = 0.8 * scale
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER] = [0.5 + w / 2, 0.54 - scale, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER] = [0.5 - w / 2, 0.54 - scale, 0.0, 1.0]
+
+    # Mid-Turn (160..190) at apex scale ~0.19
+    for f in range(160, 190):
+        angle = ((f - 160) / 30.0) * np.pi
+        w = 0.15 * np.cos(angle)
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER] = [0.5 + w / 2, 0.35, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER] = [0.5 - w / 2, 0.35, 0.0, 1.0]
+
+    # Walk-Back (190..280) with L/R shoulder SWAP (+delta_x same as initial!) while torso shrinks 0.19 -> 0.06
+    for f in range(190, 280):
+        scale = 0.19 - 0.13 * ((f - 190) / 90.0)
+        w = 0.8 * scale  # positive delta_x (+w) simulates mirror-swapped back view
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER] = [0.5 + w / 2, 0.54 - scale, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER] = [0.5 - w / 2, 0.54 - scale, 0.0, 1.0]
+
+    # Turn & Sit at chair (280..320) -> stabilized seated (320..360)
+    for f in range(280, 320):
+        t = (f - 280) / 40.0
+        hy = 0.54 + t * (0.57 - 0.54)
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = hy
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = hy
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER] = [0.54, hy - 0.055, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER] = [0.46, hy - 0.055, 0.0, 1.0]
+    for f in range(320, n_frames):
+        landmarks[f, LandmarkIndex.LEFT_HIP, 1] = 0.57
+        landmarks[f, LandmarkIndex.RIGHT_HIP, 1] = 0.57
+        landmarks[f, LandmarkIndex.LEFT_SHOULDER] = [0.54, 0.515, 0.0, 1.0]
+        landmarks[f, LandmarkIndex.RIGHT_SHOULDER] = [0.46, 0.515, 0.0, 1.0]
+
+    segmenter = CorridorSegmenter(profile, fps=fps, debounce_frames=6)
+    result = segmenter.segment(landmarks, timestamps)
+
+    walk_in = result.phases[TUGPhase.WALK_BACK]
+    sit_down = result.phases[TUGPhase.TURN_AND_SIT]
+    assert walk_in.duration >= 2.0, f"Walk-Back prematurely crushed to {walk_in.duration:.2f}s"
+    assert sit_down.start_frame >= 265, f"Turn-and-Sit triggered too early mid-walk at frame {sit_down.start_frame}"

@@ -281,11 +281,28 @@ class CorridorSegmenter(BaseSegmenter):
                 break
         turn_start = max(stand_frame + self.debounce_frames, min(turn_start, turn_apex - turn_half_win))
 
-        turn_end = min(n_frames - int(1.5 * self.fps), turn_apex + int(2.5 * self.fps))
-        for f in range(turn_apex + 2, min(n_frames - int(1.5 * self.fps), turn_apex + int(2.5 * self.fps))):
-            if np.sign(delta_x[f]) != initial_facing_sign and abs(delta_x[f]) >= turn_exit_thresh:
-                turn_end = f
+        turn_end_limit = min(n_frames - int(1.5 * self.fps), turn_apex + int(2.5 * self.fps))
+        turn_end = turn_end_limit
+        turn_end_opposite = None
+        turn_end_scale_fallback = None
+        for f in range(turn_apex + 2, turn_end_limit):
+            away_rate = (-dh_dt[f] if approaching_camera else dh_dt[f]) / max(h_torso[f], 0.02)
+            if turn_end_opposite is None and np.sign(delta_x[f]) != initial_facing_sign and abs(delta_x[f]) >= turn_exit_thresh:
+                turn_end_opposite = f
                 break
+            # Mirror-swap resilience: if back-view occlusion swaps L/R shoulders (keeping sign),
+            # confirm turn exit once normalized shoulder breadth opens during away-camera progression.
+            if (
+                turn_end_scale_fallback is None
+                and abs(delta_x[f]) >= 0.70 * max(h_torso[f], 0.02)
+                and away_rate >= 0.15
+            ):
+                turn_end_scale_fallback = f
+
+        if turn_end_opposite is not None:
+            turn_end = turn_end_opposite
+        elif turn_end_scale_fallback is not None:
+            turn_end = turn_end_scale_fallback
         turn_end = min(n_frames - int(1.5 * self.fps), max(turn_end, turn_apex + turn_half_win))
 
         # -------------------------------------------------------------
@@ -310,8 +327,16 @@ class CorridorSegmenter(BaseSegmenter):
             in_chair_zone = bool(h_torso[f] <= chair_zone_thresh)
 
             # Gate 2: Active Kinematic Action (Must ACTUALLY be turning to sit, flexing trunk, or descending into seat,
-            # not merely standing in front of the chair)
-            is_turning_around = bool((np.sign(delta_x[f]) == initial_facing_sign) and (abs(delta_x[f]) > 0.02))
+            # not merely walking mid-room with a transient L/R shoulder swap)
+            away_rate = (-dh_dt[f] if approaching_camera else dh_dt[f]) / max(h_torso[f], 0.02)
+            near_chair_core = abs(h_torso[f] - h_base) <= 0.18 * max(abs(turn_h - h_base), 0.02)
+            decelerated_at_chair = (away_rate <= 0.12) or near_chair_core
+
+            is_turning_around = bool(
+                (np.sign(delta_x[f]) == initial_facing_sign)
+                and (abs(delta_x[f]) >= 0.45 * max(h_torso[f], 0.02))
+                and decelerated_at_chair
+            )
             is_trunk_flexing = bool(trunk[f] >= base_trunk + max(2.5 * min(self.profile.trunk_angle_mad, 2.0), 10.0))
             is_descending = bool((hip_y[f] >= stand_y + 0.15 * delta_y) and (vel_y[f] > 0.010))
 
