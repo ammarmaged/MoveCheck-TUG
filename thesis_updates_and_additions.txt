@@ -17,4 +17,28 @@ SCALE-NORMALIZED & MIRROR-SWAP-RESILIENT CORRIDOR TURN/SIT GATING
        gated by chair-arrival deceleration (away_rate <= 0.12 s^-1 or close
        chair proximity <= 18% of torso-scale excursion), ensuring transient
        mid-room back-view swaps cannot collapse WALK_BACK.
+
+
+OCCLUSION-AWARE & SYNCHRONIZATION-RESILIENT GAIT CADENCE ESTIMATION
+--------------------------------------------------------------------------------
+• Enhanced KinematicsExtractor (_count_steps_in_window & _compute_cadence) to
+  resolve step-counting degradation caused by far-leg occlusion in lateral views
+  and left/right limb synchronization during back-view Walk-Back:
+    1. Visibility-Gated Distal Limb Selection: Restricted ankle fallback to
+       reliable tracks (ankle_vis >= 0.35 and ankle_y < 0.94) and gated knee
+       fallback reliability on knee_vis >= 0.30 (retaining best-effort knee
+       fallback only if both legs fail visibility), suppressing phantom double-
+       counts from occluded low-confidence landmarks.
+    2. Occlusion-Aware Mid-Turn Peak Spacing: Widened MID_TURN ipsilateral step
+       spacing from 0.35 s to 0.45 s only when at least one leg lacks reliable
+       tracking, rejecting occluded stance-leg flutter during pivoting while
+       preserving 0.35 s temporal resolution on clean turns.
+    3. Gated Back-View Synchronized Step Rescue (WALK_BACK): Added an
+       asymmetry-gated rescue (allow_sync_rescue) that activates exclusively on
+       WALK_BACK when detected Walk-Back step rate falls below 75% of the
+       subject's Walk-Out rate (in_rate < 0.75 * out_rate) and >= 75% of
+       bilateral peaks coincide within the 0.25 s interlimb refractory window
+       (min_peaks >= 3). When triggered, ipsilateral peak spacing relaxes from
+       0.65 s to 0.45 s to recover back-view steps suppressed by pose mirroring
+       without overcounting normal trials.
 ================================================================================

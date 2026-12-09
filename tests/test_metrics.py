@@ -417,3 +417,70 @@ def test_corridor_cadence_per_frame_torso_norm_and_stride_spacing(mock_profile):
         jitter_lms, 0, 150, min_step_dist_sec=0.65, prominence_factor=0.012, per_frame_torso_norm=True
     )
     assert cnt == 1
+
+
+def test_step_counter_ignores_low_visibility_occluded_knee_ghosts(mock_profile):
+    """Occluded far-leg knees (vis < 0.30) must not inject ghost peaks over clean foreground leg steps."""
+    fps = 30.0
+    n_frames = 150
+    lms = np.zeros((n_frames, 33, 4), dtype=np.float32)
+    lms[:, LandmarkIndex.LEFT_SHOULDER] = [0.45, 0.35, 0.0, 1.0]
+    lms[:, LandmarkIndex.RIGHT_SHOULDER] = [0.55, 0.35, 0.0, 1.0]
+    lms[:, LandmarkIndex.LEFT_HIP] = [0.48, 0.50, 0.0, 1.0]
+    lms[:, LandmarkIndex.RIGHT_HIP] = [0.52, 0.50, 0.0, 1.0]
+
+    # Clean left heel (vis=0.85) taking 3 clear steps (frames 30, 60, 90)
+    lms[:, LandmarkIndex.LEFT_HEEL] = [0.48, 0.70, 0.0, 0.85]
+    lms[:, LandmarkIndex.LEFT_FOOT_INDEX] = [0.48, 0.70, 0.0, 0.85]
+    for c in (30, 60, 90):
+        lms[c - 2 : c + 3, LandmarkIndex.LEFT_HEEL, 1] -= 0.03
+        lms[c - 2 : c + 3, LandmarkIndex.LEFT_FOOT_INDEX, 1] -= 0.03
+
+    # Severely occluded right leg (heel=0.20, ankle=0.15, knee=0.18 < 0.30) with noisy out-of-phase jitter
+    lms[:, LandmarkIndex.RIGHT_HEEL] = [0.52, 0.70, 0.0, 0.20]
+    lms[:, LandmarkIndex.RIGHT_ANKLE] = [0.52, 0.65, 0.0, 0.15]
+    lms[:, LandmarkIndex.RIGHT_KNEE] = [0.52, 0.60, 0.0, 0.18]
+    for c in (15, 45, 75, 105):
+        lms[c - 2 : c + 3, LandmarkIndex.RIGHT_KNEE, 1] -= 0.04
+
+    ext = KinematicsExtractor(profile=mock_profile, fps=fps)
+    cnt = ext._count_steps_in_window(
+        lms, 0, n_frames, min_step_dist_sec=0.65, prominence_factor=0.012, per_frame_torso_norm=True
+    )
+    assert cnt == 3
+
+
+def test_step_counter_rescues_synchronized_backview_steps(mock_profile):
+    """Synchronized L/R back-view step peaks ~0.50 s apart should trigger 0.45 s step spacing rescue."""
+    fps = 30.0
+    n_frames = 150
+    lms = np.zeros((n_frames, 33, 4), dtype=np.float32)
+    lms[:, LandmarkIndex.LEFT_SHOULDER] = [0.45, 0.40, 0.0, 1.0]
+    lms[:, LandmarkIndex.RIGHT_SHOULDER] = [0.55, 0.40, 0.0, 1.0]
+    lms[:, LandmarkIndex.LEFT_HIP] = [0.48, 0.50, 0.0, 1.0]
+    lms[:, LandmarkIndex.RIGHT_HIP] = [0.52, 0.50, 0.0, 1.0]
+    lms[:, LandmarkIndex.LEFT_HEEL] = [0.48, 0.65, 0.0, 0.80]
+    lms[:, LandmarkIndex.LEFT_FOOT_INDEX] = [0.48, 0.65, 0.0, 0.80]
+    lms[:, LandmarkIndex.RIGHT_HEEL] = [0.52, 0.65, 0.0, 0.80]
+    lms[:, LandmarkIndex.RIGHT_FOOT_INDEX] = [0.52, 0.65, 0.0, 0.80]
+
+    # 6 synchronized L & R step pulses every 16 frames (~0.53 s apart, < 0.65 s!)
+    for c in (20, 36, 52, 68, 84, 100):
+        for j in (LandmarkIndex.LEFT_HEEL, LandmarkIndex.LEFT_FOOT_INDEX, LandmarkIndex.RIGHT_HEEL, LandmarkIndex.RIGHT_FOOT_INDEX):
+            lms[c - 2 : c + 3, j, 1] -= 0.025
+
+    ext = KinematicsExtractor(profile=mock_profile, fps=fps)
+    cnt_default = ext._count_steps_in_window(
+        lms, 0, n_frames, min_step_dist_sec=0.65, prominence_factor=0.012, per_frame_torso_norm=True
+    )
+    cnt_rescued = ext._count_steps_in_window(
+        lms,
+        0,
+        n_frames,
+        min_step_dist_sec=0.65,
+        prominence_factor=0.012,
+        per_frame_torso_norm=True,
+        allow_sync_rescue=True,
+    )
+    assert cnt_default <= 4
+    assert cnt_rescued >= 5

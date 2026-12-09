@@ -265,6 +265,7 @@ class KinematicsExtractor:
         refractory_sec: float = 0.25,
         is_turn: bool = False,
         per_frame_torso_norm: bool = False,
+        allow_sync_rescue: bool = False,
     ) -> int:
         """
         Counts foot step peaks in frame range [sf, ef] using smoothed foot/limb speed signals
@@ -296,7 +297,7 @@ class KinematicsExtractor:
             torso_len = float(np.nanmedian(np.linalg.norm(mid_sh - mid_hp, axis=1)))
             torso_len = max(0.12, torso_len)
 
-        def get_limb_pos(side: str = "left") -> np.ndarray:
+        def get_limb_pos(side: str = "left") -> Tuple[np.ndarray, bool]:
             heel_idx = (
                 LandmarkIndex.LEFT_HEEL if side == "left" else LandmarkIndex.RIGHT_HEEL
             )
@@ -317,22 +318,23 @@ class KinematicsExtractor:
             ankle_vis = _safe_nanmean(win[:, ankle_idx, 3], default=0.0)
             ankle_y = _safe_nanmean(win[:, ankle_idx, 1], default=1.0)
             knee_vis = _safe_nanmean(win[:, knee_idx, 3], default=0.0)
-            knee_y = _safe_nanmean(win[:, knee_idx, 1], default=1.0)
 
-            # Optimal distal foot tracking, falling back to ankle/knee when occluded
+            # Optimal distal foot tracking, falling back to ankle (vis >= 0.35) or visible knee (vis >= 0.30)
             if heel_vis >= 0.50 and heel_y < 0.92:
                 toe_vis = _safe_nanmean(win[:, toe_idx, 3], default=0.0)
                 toe_y = _safe_nanmean(win[:, toe_idx, 1], default=1.0)
                 if toe_vis >= 0.50 and toe_y < 0.92:
-                    return (win[:, heel_idx, :2] + win[:, toe_idx, :2]) / 2.0
-                return win[:, heel_idx, :2]
+                    return (win[:, heel_idx, :2] + win[:, toe_idx, :2]) / 2.0, True
+                return win[:, heel_idx, :2], True
 
-            if ankle_vis >= 0.50 and ankle_y < 0.94:
-                return win[:, ankle_idx, :2]
-            return win[:, knee_idx, :2]
+            if ankle_vis >= 0.35 and ankle_y < 0.94:
+                return win[:, ankle_idx, :2], True
+            return win[:, knee_idx, :2], (knee_vis >= 0.30)
 
-        l_pos = get_limb_pos("left")
-        r_pos = get_limb_pos("right")
+        l_pos, l_reliable = get_limb_pos("left")
+        r_pos, r_reliable = get_limb_pos("right")
+        if not l_reliable and not r_reliable:
+            l_reliable = r_reliable = True  # Keep best-effort knee fallback if both occluded
 
         l_spd = np.linalg.norm(np.gradient(l_pos, axis=0), axis=1)
         r_spd = np.linalg.norm(np.gradient(r_pos, axis=0), axis=1)
@@ -350,15 +352,32 @@ class KinematicsExtractor:
         else:
             prominence = prominence_factor * torso_len
 
-        # Ipsilateral peak spacing (>= min_step_dist_sec)
+        # Ipsilateral peak spacing (>= min_step_dist_sec); widen occluded turn spacing to reject stance flutter
         min_dist_frames = max(int(min_step_dist_sec * self.fps), 4)
+        if is_turn and not (l_reliable and r_reliable):
+            min_dist_frames = max(min_dist_frames, max(int(0.45 * self.fps), 4))
+        ref_frames = max(int(refractory_sec * self.fps), 4)
 
         l_peaks, l_props = signal.find_peaks(
             l_spd_f, distance=min_dist_frames, prominence=prominence
-        )
+        ) if l_reliable else (np.array([], dtype=int), {"prominences": np.array([])})
         r_peaks, r_props = signal.find_peaks(
             r_spd_f, distance=min_dist_frames, prominence=prominence
-        )
+        ) if r_reliable else (np.array([], dtype=int), {"prominences": np.array([])})
+
+        # Rescue back-view mirrored/synchronized step suppression only when explicitly gated
+        if allow_sync_rescue and not is_turn and l_reliable and r_reliable and min(len(l_peaks), len(r_peaks)) >= 3:
+            short_p, long_p = (l_peaks, r_peaks) if len(l_peaks) <= len(r_peaks) else (r_peaks, l_peaks)
+            synced = sum(1 for p in short_p if np.any(np.abs(long_p - p) < ref_frames))
+            if (synced / len(short_p)) >= 0.75:
+                rescue_dist_frames = max(int(0.45 * self.fps), 4)
+                if rescue_dist_frames < min_dist_frames:
+                    l_peaks, l_props = signal.find_peaks(
+                        l_spd_f, distance=rescue_dist_frames, prominence=prominence
+                    )
+                    r_peaks, r_props = signal.find_peaks(
+                        r_spd_f, distance=rescue_dist_frames, prominence=prominence
+                    )
 
         all_peaks: List[Tuple[int, float, str]] = []
         for p, pr in zip(l_peaks, l_props["prominences"]):
@@ -368,7 +387,6 @@ class KinematicsExtractor:
 
         # Interlimb physiological refractory fusion (human foot strike cadence limit >= 250 ms)
         all_peaks.sort(key=lambda x: x[0])
-        ref_frames = max(int(refractory_sec * self.fps), 4)
         filtered: List[Tuple[int, float, str]] = []
         for peak in all_peaks:
             if not filtered:
@@ -447,6 +465,29 @@ class KinematicsExtractor:
                 is_turn=False,
                 per_frame_torso_norm=True,
             )
+
+        if (
+            out_interval
+            and in_interval
+            and out_interval.duration > 0.1
+            and in_interval.duration > 0.1
+            and walk_out_steps > 0
+            and walk_in_steps > 0
+        ):
+            out_rate = walk_out_steps / out_interval.duration
+            in_rate = walk_in_steps / in_interval.duration
+            if in_rate < 0.75 * out_rate:
+                walk_in_steps = self._count_steps_in_window(
+                    landmarks_seq,
+                    in_interval.start_frame,
+                    in_interval.end_frame,
+                    min_step_dist_sec=0.65,
+                    prominence_factor=0.012,
+                    refractory_sec=0.25,
+                    is_turn=False,
+                    per_frame_torso_norm=True,
+                    allow_sync_rescue=True,
+                )
 
         total_steps = walk_out_steps + turn_steps + walk_in_steps
 
