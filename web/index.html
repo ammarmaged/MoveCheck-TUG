@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MoveCheck-TUG — Clinical Mobility Assessment</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #0f6cbd;
+      --primary-hover: #0b5699;
+      --ok-bg: #ecfdf5;
+      --ok-border: #a7f3d0;
+      --ok-text: #065f46;
+      --err-bg: #fef2f2;
+      --err-border: #fecaca;
+      --err-text: #991b1b;
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    /* Top Navigation Bar */
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+    }
+
+    .topbar-inner {
+      max-width: 1040px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--primary);
+    }
+
+    .brand-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-sub {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    /* Main Page Container */
+    .page {
+      max-width: 1040px;
+      margin: 24px auto 48px;
+      padding: 0 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+
+    .section-title {
+      margin: 0 0 14px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    /* Setup Card: Clean 2-Column Input Layout */
+    .setup-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+
+    @media (max-width: 760px) {
+      .setup-grid { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      background: var(--surface-soft);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .panel-head {
+      font-weight: 600;
+      font-size: 0.95rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .step-num {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #dbeafe;
+      color: var(--primary);
+      font-size: 0.78rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .dropzone {
+      border: 2px dashed #cbd5e1;
+      border-radius: 8px;
+      padding: 20px 14px;
+      text-align: center;
+      cursor: pointer;
+      background: var(--surface);
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--primary);
+      background: #f0f7ff;
+    }
+
+    .dropzone input { display: none; }
+
+    .dropzone-main {
+      font-weight: 600;
+      font-size: 0.94rem;
+      color: var(--text);
+    }
+
+    .hint {
+      font-size: 0.83rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .selected-pill {
+      display: none;
+      margin-top: 10px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: #e0f2fe;
+      color: #075985;
+      font-size: 0.85rem;
+      font-weight: 600;
+      word-break: break-word;
+    }
+
+    .selected-pill.show { display: inline-block; }
+
+    .folder-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 0.86rem;
+      color: var(--muted);
+      min-height: 46px;
+      display: flex;
+      align-items: center;
+    }
+
+    .folder-box.selected {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+      font-weight: 600;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      font-family: inherit;
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border-color: #cbd5e1;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #f1f5f9;
+    }
+
+    .action-bar {
+      margin-top: 18px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    /* Status / Progress Bar */
+    .status-bar {
+      display: none;
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      font-size: 0.9rem;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .status-bar.show { display: flex; }
+    .status-bar.error {
+      background: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
+    }
+
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2.5px solid #93c5fd;
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Results Workspace */
+    .results {
+      display: none;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .results.show { display: flex; }
+
+    .banner {
+      padding: 14px 18px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .banner.valid {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .banner.invalid {
+      background: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
+    }
+
+    .banner-title {
+      font-weight: 700;
+      font-size: 1rem;
+    }
+
+    .banner-sub {
+      font-size: 0.86rem;
+      opacity: 0.92;
+      margin-top: 2px;
+    }
+
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.7);
+      border: 1px solid currentColor;
+      white-space: nowrap;
+    }
+
+    /* Headline KPI Strip */
+    .hero-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+
+    @media (max-width: 760px) {
+      .hero-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .hero-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      background: var(--surface-soft);
+    }
+
+    .hero-label {
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .hero-value {
+      font-size: 1.45rem;
+      font-weight: 700;
+      margin-top: 4px;
+      letter-spacing: -0.02em;
+    }
+
+    .hero-note {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* 2-Column Video + Structured Tables */
+    .results-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 820px) {
+      .results-grid { grid-template-columns: 1fr; }
+    }
+
+    .video-wrap {
+      background: #0f172a;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    video {
+      display: block;
+      width: 100%;
+      max-height: 440px;
+      background: #0f172a;
+    }
+
+    /* Phase Proportion Bar */
+    .phase-bar {
+      display: flex;
+      height: 10px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: #e2e8f0;
+      margin-bottom: 12px;
+    }
+
+    .phase-seg { height: 100%; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+
+    th, td {
+      padding: 8px 4px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+
+    th {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    td.num, th.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 7px;
+    }
+
+    .sub-block {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      background: var(--surface);
+    }
+
+    .sub-block + .sub-block {
+      margin-top: 14px;
+    }
+
+    /* Output Actions Footer */
+    .output-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    details {
+      margin-top: 10px;
+      font-size: 0.88rem;
+    }
+
+    summary {
+      cursor: pointer;
+      color: var(--muted);
+      font-weight: 600;
+      user-select: none;
+    }
+
+    .files-list {
+      list-style: none;
+      padding: 0;
+      margin: 10px 0 0;
+      border-top: 1px solid var(--border);
+    }
+
+    .files-list li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 2px;
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+    }
+
+    .files-list a {
+      color: var(--primary);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    .files-list a:hover { text-decoration: underline; }
+
+    .saved-badge {
+      color: var(--ok-text);
+      font-weight: 600;
+      font-size: 0.82rem;
+    }
+
+    .disclaimer {
+      margin: 0;
+      font-size: 0.8rem;
+      color: var(--muted);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <nav class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <div class="brand-title">MoveCheck-TUG</div>
+          <div class="brand-sub">Timed Up and Go Clinical Video Assessment</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-secondary" id="resetBtn" style="display:none;">New Video</button>
+    </div>
+  </nav>
+
+  <main class="page">
+    <!-- Input & PC Output Card -->
+    <section class="card" id="setupCard">
+      <div class="setup-grid">
+        <!-- Step 1: Upload Video -->
+        <div class="panel">
+          <div class="panel-head"><span class="step-num">1</span> Select TUG Video</div>
+          <label class="dropzone" id="dropzone">
+            <input type="file" id="videoInput" accept=".mp4,.mov,.avi,.mkv,.webm,video/*" />
+            <div class="dropzone-main">Click to choose video or drag &amp; drop</div>
+            <div class="hint">MP4, MOV, AVI, MKV — up to 250 MB</div>
+            <div class="selected-pill" id="fileInfo"></div>
+          </label>
+        </div>
+
+        <!-- Step 2: PC Output Folder -->
+        <div class="panel">
+          <div class="panel-head"><span class="step-num">2</span> Output Folder on PC</div>
+          <div class="folder-box" id="folderStatus">
+            Optional — choose where to save outputs automatically, or download as ZIP after analysis.
+          </div>
+          <button type="button" class="btn btn-secondary" id="pickFolderBtn">Choose Folder on PC</button>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <span class="hint">Generates annotated video, HTML clinical summary, CSV metrics, and JSON data.</span>
+        <button type="button" class="btn btn-primary" id="analyzeBtn" disabled>Analyze Video</button>
+      </div>
+
+      <div class="status-bar" id="statusBox">
+        <div class="spinner" id="spinner"></div>
+        <span id="statusText"></span>
+      </div>
+    </section>
+
+    <!-- Organized Results Card -->
+    <section class="card results" id="resultsCard">
+      <!-- Validity Status Banner -->
+      <div class="banner" id="validityBanner">
+        <div>
+          <div class="banner-title" id="bannerTitle"></div>
+          <div class="banner-sub" id="bannerDetail"></div>
+        </div>
+        <span class="badge" id="viewBadge"></span>
+      </div>
+
+      <!-- Headline Metrics (4 Key Clinical Numbers) -->
+      <div class="hero-grid" id="heroGrid"></div>
+
+      <!-- 2-Column Media + Organized Tables -->
+      <div class="results-grid" id="resultsGrid">
+        <div>
+          <div class="section-title">Annotated Video</div>
+          <div class="video-wrap">
+            <video id="annotatedVideo" controls playsinline></video>
+          </div>
+          <div class="hint" id="codecNote" style="display:none; margin-top:8px;"></div>
+        </div>
+
+        <div id="tablesCol">
+          <div class="sub-block">
+            <div class="section-title">TUG Phase Breakdown</div>
+            <div class="phase-bar" id="phaseBar"></div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Phase</th>
+                  <th class="num">Duration</th>
+                  <th class="num">Share</th>
+                </tr>
+              </thead>
+              <tbody id="phaseTableBody"></tbody>
+            </table>
+          </div>
+
+          <div class="sub-block">
+            <div class="section-title">Gait &amp; Mobility Metrics</div>
+            <table>
+              <tbody id="kinematicsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Outputs & PC Save Bar -->
+      <div>
+        <div class="output-bar">
+          <div>
+            <div style="font-weight:600; font-size:0.92rem;">Output Files</div>
+            <div class="hint" id="saveSummary" style="margin-top:2px;"></div>
+          </div>
+          <div class="btn-group">
+            <a class="btn btn-primary" id="openReportLink" target="_blank" rel="noopener">Open HTML Report</a>
+            <a class="btn btn-secondary" id="downloadZipLink">Download All (.zip)</a>
+            <button type="button" class="btn btn-secondary" id="saveNowBtn" style="display:none;">Save to PC Folder</button>
+          </div>
+        </div>
+
+        <details>
+          <summary id="filesSummary">Show individual output files</summary>
+          <ul class="files-list" id="filesList"></ul>
+        </details>
+      </div>
+    </section>
+
+    <p class="disclaimer">
+      Assistive Screening Tool: MoveCheck-TUG provides objective biomechanical measurements of TUG performance and does not provide medical diagnoses or fall-risk determinations.
+    </p>
+  </main>
+
+  <script>
+    const dropzone = document.getElementById("dropzone");
+    const videoInput = document.getElementById("videoInput");
+    const fileInfo = document.getElementById("fileInfo");
+    const pickFolderBtn = document.getElementById("pickFolderBtn");
+    const folderStatus = document.getElementById("folderStatus");
+    const analyzeBtn = document.getElementById("analyzeBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const statusBox = document.getElementById("statusBox");
+    const spinner = document.getElementById("spinner");
+    const statusText = document.getElementById("statusText");
+
+    const resultsCard = document.getElementById("resultsCard");
+    const validityBanner = document.getElementById("validityBanner");
+    const bannerTitle = document.getElementById("bannerTitle");
+    const bannerDetail = document.getElementById("bannerDetail");
+    const viewBadge = document.getElementById("viewBadge");
+    const heroGrid = document.getElementById("heroGrid");
+    const resultsGrid = document.getElementById("resultsGrid");
+    const tablesCol = document.getElementById("tablesCol");
+    const annotatedVideo = document.getElementById("annotatedVideo");
+    const codecNote = document.getElementById("codecNote");
+    const phaseBar = document.getElementById("phaseBar");
+    const phaseTableBody = document.getElementById("phaseTableBody");
+    const kinematicsTableBody = document.getElementById("kinematicsTableBody");
+    const openReportLink = document.getElementById("openReportLink");
+    const downloadZipLink = document.getElementById("downloadZipLink");
+    const saveNowBtn = document.getElementById("saveNowBtn");
+    const saveSummary = document.getElementById("saveSummary");
+    const filesSummary = document.getElementById("filesSummary");
+    const filesList = document.getElementById("filesList");
+
+    const supportsFolderPicker = typeof window.showDirectoryPicker === "function";
+    let selectedFile = null;
+    let selectedDirHandle = null;
+    let lastResult = null;
+
+    if (!supportsFolderPicker) {
+      pickFolderBtn.style.display = "none";
+      folderStatus.textContent = "Direct folder saving requires Chrome or Edge. Results will be available via Download All (.zip).";
+    }
+
+    function setFile(file) {
+      if (!file) return;
+      selectedFile = file;
+      const mb = (file.size / (1024 * 1024)).toFixed(2);
+      fileInfo.textContent = `${file.name} (${mb} MB)`;
+      fileInfo.classList.add("show");
+      analyzeBtn.disabled = false;
+    }
+
+    videoInput.addEventListener("change", () => setFile(videoInput.files[0]));
+
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+    });
+
+    async function chooseFolder() {
+      try {
+        selectedDirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+        folderStatus.textContent = `Output folder: ${selectedDirHandle.name}/`;
+        folderStatus.classList.add("selected");
+        return true;
+      } catch (err) {
+        if (err && err.name !== "AbortError") {
+          showStatus(`Could not open folder picker: ${err.message}`, true, false);
+        }
+        return false;
+      }
+    }
+
+    pickFolderBtn.addEventListener("click", chooseFolder);
+
+    resetBtn.addEventListener("click", () => {
+      selectedFile = null;
+      lastResult = null;
+      videoInput.value = "";
+      fileInfo.classList.remove("show");
+      fileInfo.textContent = "";
+      analyzeBtn.disabled = true;
+      annotatedVideo.removeAttribute("src");
+      annotatedVideo.load();
+      resultsCard.classList.remove("show");
+      resetBtn.style.display = "none";
+      hideStatus();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    function showStatus(message, isError = false, loading = false) {
+      statusBox.className = "status-bar show" + (isError ? " error" : "");
+      spinner.style.display = loading ? "block" : "none";
+      statusText.textContent = message;
+    }
+
+    function hideStatus() {
+      statusBox.className = "status-bar";
+    }
+
+    function fmt(val, suffix = "") {
+      if (val === null || val === undefined || Number.isNaN(val)) return "—";
+      return `${val}${suffix}`;
+    }
+
+    async function saveOutputsToFolder(data) {
+      if (!selectedDirHandle) return false;
+      saveSummary.textContent = `Saving ${data.files.length} files to ${selectedDirHandle.name}/${data.folder_name}/ ...`;
+      try {
+        const subDir = await selectedDirHandle.getDirectoryHandle(data.folder_name, { create: true });
+        for (const f of data.files) {
+          const resp = await fetch(f.url);
+          if (!resp.ok) throw new Error(`Failed downloading ${f.name}`);
+          const blob = await resp.blob();
+          const fh = await subDir.getFileHandle(f.name, { create: true });
+          const writable = await fh.createWritable();
+          await writable.write(blob);
+          await writable.close();
+
+          const tag = document.querySelector(`[data-file-status="${CSS.escape(f.name)}"]`);
+          if (tag) tag.textContent = "Saved ✓";
+        }
+        saveSummary.textContent = `Saved all ${data.files.length} files to ${selectedDirHandle.name}/${data.folder_name}/ ✓`;
+        return true;
+      } catch (err) {
+        saveSummary.textContent = `Could not write to folder (${err.message}). Use Download All (.zip) instead.`;
+        return false;
+      }
+    }
+
+    function renderResults(data) {
+      lastResult = data;
+      const m = data.metrics || {};
+      const valid = Boolean(data.tracking_valid);
+
+      // Banner
+      validityBanner.className = "banner " + (valid ? "valid" : "invalid");
+      viewBadge.textContent = `${(m.viewpoint_mode || "unknown").toUpperCase()} (Ω = ${fmt(m.viewpoint_omega)})`;
+      if (valid) {
+        bannerTitle.textContent = "Valid Tracking — Analysis Complete";
+        bannerDetail.textContent = m.tracking_quality_note || "Pose tracking passed clinical validity thresholds.";
+      } else {
+        bannerTitle.textContent = "SYSTEM NOT VALID FOR THIS VIDEO";
+        bannerDetail.textContent = m.tracking_quality_note || "Low pose tracking quality — metrics withheld.";
+      }
+
+      // Video Player
+      if (data.video_url) {
+        annotatedVideo.src = data.video_url;
+        if (!data.h264_ready) {
+          codecNote.style.display = "block";
+          codecNote.textContent = "If inline playback is unsupported, open the saved *_annotated.mp4 file directly on your PC.";
+        } else {
+          codecNote.style.display = "none";
+        }
+      }
+
+      // Hero Cards & Structured Tables
+      heroGrid.innerHTML = "";
+      phaseBar.innerHTML = "";
+      phaseTableBody.innerHTML = "";
+      kinematicsTableBody.innerHTML = "";
+
+      if (valid) {
+        heroGrid.style.display = "grid";
+        tablesCol.style.display = "block";
+        resultsGrid.style.gridTemplateColumns = "";
+
+        const heroes = [
+          ["Total TUG Time", fmt(m.total_duration_sec, " s"), "Full trial duration"],
+          ["Walking Speed", `${fmt(m.walk_out_speed_mps)} / ${fmt(m.walk_in_speed_mps)}`, "Out / In (m/s)"],
+          ["Gait Cadence", fmt(m.cadence_steps_per_min, " SPM"), `${fmt(m.total_ambulation_steps)} steps total`],
+          ["STS Rocking", fmt(m.sts_rocking_attempts), "Incomplete chair rises"],
+        ];
+        for (const [label, val, note] of heroes) {
+          const card = document.createElement("div");
+          card.className = "hero-card";
+          card.innerHTML = `
+            <div class="hero-label">${label}</div>
+            <div class="hero-value">${val}</div>
+            <div class="hero-note">${note}</div>
+          `;
+          heroGrid.appendChild(card);
+        }
+
+        const phases = [
+          ["Sit-to-Stand", m.t_sit_to_stand_sec, m.pct_sit_to_stand, "#f59e0b"],
+          ["Walk-Out", m.t_walk_out_sec, m.pct_walk_out, "#2563eb"],
+          ["180° Mid-Turn", m.t_mid_turn_sec, m.pct_mid_turn, "#f97316"],
+          ["Walk-In", m.t_walk_in_sec, m.pct_walk_in, "#6366f1"],
+          ["Stand-to-Sit", m.t_stand_to_sit_sec, m.pct_stand_to_sit, "#ec4899"],
+        ];
+
+        for (const [name, sec, pct, color] of phases) {
+          const seg = document.createElement("div");
+          seg.className = "phase-seg";
+          seg.style.width = `${Math.max(0, Number(pct) || 0)}%`;
+          seg.style.background = color;
+          seg.title = `${name}: ${fmt(sec, " s")} (${fmt(pct, "%")})`;
+          phaseBar.appendChild(seg);
+
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td><span class="dot" style="background:${color}"></span>${name}</td>
+            <td class="num">${fmt(sec, " s")}</td>
+            <td class="num">${fmt(pct, "%")}</td>
+          `;
+          phaseTableBody.appendChild(tr);
+        }
+
+        const kinRows = [
+          ["Outbound Walk Speed", fmt(m.walk_out_speed_mps, " m/s")],
+          ["Inbound Walk Speed", fmt(m.walk_in_speed_mps, " m/s")],
+          ["Speed Ratio (In / Out)", fmt(m.speed_ratio)],
+          ["Gait Cadence", fmt(m.cadence_steps_per_min, " SPM")],
+          ["Incomplete STS Rocking", fmt(m.sts_rocking_attempts, " cycle(s)")],
+        ];
+        for (const [label, val] of kinRows) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td>${label}</td><td class="num">${val}</td>`;
+          kinematicsTableBody.appendChild(tr);
+        }
+      } else {
+        heroGrid.style.display = "none";
+        tablesCol.style.display = "none";
+        resultsGrid.style.gridTemplateColumns = "1fr";
+      }
+
+      // Outputs Bar & Collapsible File List
+      openReportLink.href = data.report_url || "#";
+      openReportLink.style.display = data.report_url ? "inline-flex" : "none";
+      downloadZipLink.href = data.zip_url;
+      saveNowBtn.style.display = supportsFolderPicker ? "inline-flex" : "none";
+      filesSummary.textContent = `Show individual output files (${data.files.length})`;
+
+      filesList.innerHTML = "";
+      for (const f of data.files) {
+        const kb = (f.size_bytes / 1024).toFixed(1);
+        const li = document.createElement("li");
+        li.innerHTML = `
+          <span><strong>${f.name}</strong> <span class="hint">(${kb} KB)</span></span>
+          <span>
+            <span class="saved-badge" data-file-status="${f.name}"></span>
+            <a href="${f.url}" download="${f.name}" style="margin-left:10px;">Download</a>
+          </span>
+        `;
+        filesList.appendChild(li);
+      }
+
+      saveSummary.textContent = selectedDirHandle
+        ? ""
+        : "Click Save to PC Folder or Download All (.zip) to store outputs on your PC.";
+
+      resultsCard.classList.add("show");
+      resetBtn.style.display = "inline-flex";
+      resultsCard.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    saveNowBtn.addEventListener("click", async () => {
+      if (!lastResult) return;
+      if (!selectedDirHandle) {
+        const ok = await chooseFolder();
+        if (!ok) return;
+      }
+      await saveOutputsToFolder(lastResult);
+    });
+
+    analyzeBtn.addEventListener("click", async () => {
+      if (!selectedFile) return;
+      analyzeBtn.disabled = true;
+      resultsCard.classList.remove("show");
+      showStatus("Analyzing video with MoveCheck-TUG (usually 15–40 seconds)...", false, true);
+
+      try {
+        const form = new FormData();
+        form.append("file", selectedFile);
+
+        const resp = await fetch("/analyze", { method: "POST", body: form });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.detail || "Analysis failed.");
+        }
+
+        hideStatus();
+        renderResults(data);
+
+        if (selectedDirHandle) {
+          await saveOutputsToFolder(data);
+        }
+      } catch (err) {
+        showStatus(err.message || "Unexpected error while analyzing video.", true, false);
+      } finally {
+        analyzeBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
